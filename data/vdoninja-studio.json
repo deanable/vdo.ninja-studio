@@ -1,0 +1,11 @@
+{
+  "name": "vdoninja-studio",
+  "description": "VDO.Ninja Studio - Native OBS plugin for VDO.Ninja remote guest production",
+  "version": "1.0.0",
+  "author": "Wednesday Solutions",
+  "homepage": "https://vdo.ninja",
+  "email": "hello@wednesday.is",
+  "license": "GPL-2.0-or-later",
+  "binary": "vdoninja-studio.dll",
+  "data": "vdoninja-studio"
+}

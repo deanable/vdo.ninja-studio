@@ -56,3 +56,6 @@ __pycache__/
 # OBS Studio output
 *.obs
 *.json.bak
+
+# Auto-downloaded dependencies
+.deps/
