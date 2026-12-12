@@ -2,7 +2,7 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-current_phase: Phase 1 (Scaffold & Build) — context gathered, not planned
+current_phase: Phase 1 (Scaffold & Build) — planned, ready for execution
 status: in_progress
 last_updated: "2026-12-12T00:00:00Z"
 last_session:
@@ -29,11 +29,12 @@ progress:
 - `.planning/PROJECT.md` created from spec.md
 - `.planning/REQUIREMENTS.md` created from spec.md
 - `.planning/ROADMAP.md` created — 5 phases derived from spec's milestones
+- `.planning/phases/01-scaffold-build/` plans created (4 files): RESEARCH.md, PLAN.md, 01-02-PLAN.md, 01-03-PLAN.md
 - No code written yet
 
 ## Next Action
 
-Run `/gsd:plan-phase 1` to plan the scaffold & build phase.
+Run `/gsd:execute-phase 1` to execute Wave 1 (CMake project setup, obs-plugintemplate preset, plugin-main.cpp with inline registrations, locale file).
 
 ## Key Decisions
 

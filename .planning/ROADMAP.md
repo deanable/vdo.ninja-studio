@@ -7,12 +7,19 @@
 - CMakeLists.txt (obs-plugintemplate structure, Qt6 enabled)
 - `src/plugin-main.cpp` — OBS module entry/exit, registers empty DirectorDock and `vdoninja_guest_source`
 - `data/locale/en-US.ini` — source and dock names
-- `src/ui/DirectorDock.hpp/.cpp` — empty QDockWidget shell
+- `src/ui/DirectorDock.hpp/.cpp` — empty QWidget shell (not QDockWidget)
 - `src/sources/VdoGuestSource.hpp/.cpp` — empty source with basic obs_source_info registration
 - obs-browser module detection with graceful failure
 - Cross-platform compile verification (Windows MSVC primary)
 
 **Validation:** Plugin loads in OBS Studio 30+, dock and source type appear in UI, no crashes on load/unload.
+
+**Plans:** 3 plans
+
+Plans:
+- [x] 01-01-PLAN.md — CMake project structure with obs-plugintemplate preset, plugin-main.cpp with inline registrations, locale file
+- [x] 01-02-PLAN.md — Refactor DirectorDock to src/ui/, VdoGuestSource to src/sources/, update plugin-main.cpp
+- [x] 01-03-PLAN.md — Add obs-browser detection with graceful degradation, GitHub Actions CI workflow
 
 ---
 
