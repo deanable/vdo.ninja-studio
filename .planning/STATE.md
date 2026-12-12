@@ -20,6 +20,6 @@ Run `/gsd:plan-phase 1` to plan the scaffold & build phase.
 - Label-fallback matching for guest reconnection
 
 ## Environment Notes
-- Working directory is NOT yet a git repository
+- Git repository initialized 2026-12-12 on branch `master`; initial commit includes spec + planning artifacts
 - Target platforms: Windows (MSVC) primary, macOS/Linux also in scope
 - OBS Studio 30.0+ required for both build and testing
