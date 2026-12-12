@@ -1,0 +1,6 @@
+{
+  "mode": "interactive",
+  "depth": "standard",
+  "parallel_execution": true,
+  "commit_strategy": "atomic"
+}
