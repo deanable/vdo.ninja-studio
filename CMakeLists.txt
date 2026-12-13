@@ -18,6 +18,12 @@ find_package(obs-frontend-api REQUIRED)
 # Qt6 via prebuilt obs-deps (auto-downloaded by buildspec)
 find_package(Qt6 REQUIRED COMPONENTS Widgets Core Gui)
 
+# Find nlohmann/json (bundled with obs-deps)
+find_path(NLOHMANN_JSON_INCLUDE_DIR nlohmann/json.hpp
+    PATHS "${CMAKE_CURRENT_SOURCE_DIR}/.deps/obs-deps-2025-07-11-x64/include"
+    NO_DEFAULT_PATH
+)
+
 # Plugin module
 add_library(vdoninja-studio MODULE
     src/plugin-main.cpp
@@ -38,7 +44,7 @@ target_link_libraries(vdoninja-studio PRIVATE
     Qt6::Gui
 )
 
-target_include_directories(vdoninja-studio PRIVATE src)
+target_include_directories(vdoninja-studio PRIVATE src ${NLOHMANN_JSON_INCLUDE_DIR})
 
 # C++20 required for designated initializers with MSVC
 set_target_properties(vdoninja-studio PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)

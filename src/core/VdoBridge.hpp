@@ -21,120 +21,114 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
 #include <obs-module.h>
 #include <obs-frontend-api.h>
 #include <string>
-#include <functional>
-#include <mutex>
-#include <windows.h>
+#include <memory>
+#include <nlohmann/json.hpp>
 
-/// @brief Outbound command types sent from C++ to the Director JavaScript
-enum class VdoCommandType {
-    MicToggle,
-    BlindToggle,
-    Kick,
-    SetBitrate,
-    SetTally
+/// Forward declaration
+class RoomStateManager;
+
+/// @brief Configuration for the VDO.Ninja Director bridge
+struct DirectorConfig {
+    std::string roomName;           ///< Room name (required)
+    std::string password;           ///< Room password (optional)
+    std::string customHostUrl;      ///< Optional custom host URL, defaults to "https://vdo.ninja"
+    int defaultBitrateKbps = 4000;  ///< Default bitrate in kbps for outbound commands
+
+    DirectorConfig() = default;
+    DirectorConfig(const std::string& room, const std::string& pass)
+        : roomName(room), password(pass), customHostUrl("https://vdo.ninja"), defaultBitrateKbps(4000) {}
 };
-
-/// @brief Outbound command structure
-struct VdoCommand {
-    VdoCommandType type;
-    std::string streamId;  // target guest stream ID
-    bool value = false;    // for mic/blind toggle
-    int bitrate = 0;       // for set bitrate (kbps)
-    int tally = 0;         // for set tally (0=off, 1=green, 2=red)
-};
-
-/// @brief Inbound event types from Director JavaScript
-enum class VdoEventType {
-    GuestJoined,
-    GuestLeft,
-    MicToggled,
-    BlindToggled,
-    KickOut,
-    BitrateChanged,
-    TallyChanged,
-    RemoteStats,
-    RoomState
-};
-
-/// @brief Inbound event structure from Director JavaScript
-struct VdoInboundEvent {
-    VdoEventType type;
-    std::string streamId;
-    std::string label;
-    bool mute = false;
-    bool blind = false;
-    int bitrate = 0;
-    float packetLoss = 0.0f;
-    std::string resolution;
-    int tally = 0;
-};
-
-// Callback types for inbound events from Director JS
-using MicToggledCallback = std::function<void(const std::string& streamId, bool mute)>;
-using BlindToggledCallback = std::function<void(const std::string& streamId, bool blind)>;
-using GuestJoinedCallback = std::function<void(const std::string& streamId, const std::string& label)>;
-using GuestLeftCallback = std::function<void(const std::string& streamId)>;
-using StatsUpdatedCallback = std::function<void(const std::string& streamId, float bitrate, float packetLoss, const std::string& resolution)>;
-using TallyChangedCallback = std::function<void(const std::string& streamId, int tally)>;
-using RoomStateCallback = std::function<void()>;
 
 /// @brief CEF bridge for VDO.Ninja Director page communication
+/// Creates a private browser_source to load the Director page and communicates
+/// via postMessage through obs-browser's execute_js proc handler.
 class VdoBridge {
 public:
-    static VdoBridge& getInstance();
+    /// @brief Constructor
+    /// @param roomState Non-owning pointer to RoomStateManager for state mutations
+    explicit VdoBridge(RoomStateManager* roomState);
 
+    /// @brief Destructor - ensures Director bridge is stopped
     ~VdoBridge();
 
-    // Initialize CEF-based Director page
-    bool init(const std::string& directorUrl);
-    void cleanup();
-
-    // Register callbacks
-    void setMicToggledCallback(MicToggledCallback cb);
-    void setBlindToggledCallback(BlindToggledCallback cb);
-    void setGuestJoinedCallback(GuestJoinedCallback cb);
-    void setGuestLeftCallback(GuestLeftCallback cb);
-    void setStatsUpdatedCallback(StatsUpdatedCallback cb);
-    void setRoomStateChangedCallback(RoomStateCallback cb);
-    void setTallyChangedCallback(TallyChangedCallback cb);
-
-    // Send outbound commands to Director
-    void sendCommand(const VdoCommand& cmd);
-    void sendMicToggle(const std::string& streamId, bool mute);
-    void sendBlindToggle(const std::string& streamId, bool blind);
-    void sendKick(const std::string& streamId);
-    void sendBitrate(const std::string& streamId, int bitrateKbps);
-    void sendTally(const std::string& streamId, int tally);
-
-    // Guest management
-    void guestJoined(const std::string& streamId, const std::string& label);
-    void guestLeft(const std::string& streamId);
-
-    // Room control
-    void startRoom();
-    void stopRoom();
-
-private:
-    VdoBridge() = default;
+    // Non-copyable, non-movable
     VdoBridge(const VdoBridge&) = delete;
     VdoBridge& operator=(const VdoBridge&) = delete;
+    VdoBridge(VdoBridge&&) = delete;
+    VdoBridge& operator=(VdoBridge&&) = delete;
 
-    std::mutex mutex;
-    bool initialized = false;
-    std::string directorUrl;
-    HWND cefWidgetHandle = nullptr;
+    /// @brief Start the Director bridge with given configuration
+    /// Creates private browser_source, loads Director URL, injects postMessage listener
+    /// @param config Director configuration (room name, password, etc.)
+    /// @return true on success, false on failure (e.g. browser_source type not found)
+    bool startDirector(const DirectorConfig& config);
 
-    // Callbacks
-    MicToggledCallback micToggledCb;
-    BlindToggledCallback blindToggledCb;
-    GuestJoinedCallback guestJoinedCb;
-    GuestLeftCallback guestLeftCb;
-    StatsUpdatedCallback statsUpdatedCb;
-    RoomStateCallback roomStateChangedCb;
-    TallyChangedCallback tallyChangedCb;
+    /// @brief Stop the Director bridge and release browser_source
+    void stopDirector();
 
-    // Inbound event handling (called from CEF JS message listener)
-    void handleInboundEvent(const VdoInboundEvent& event);
-    static void onCefMessage(void* userData, const char* message);
-    void processMessage(const std::string& message);
+    /// @brief Check if Director bridge is currently active
+    /// @return true if bridge is running and browser_source exists
+    bool isDirectorActive() const;
+
+    // ===== Outbound Commands (sent to iframe via postMessage) =====
+
+    /// @brief Send microphone mute/unmute/toggle command
+    /// @param target Stream ID or "*" for all
+    /// @param value "toggle", "true" (mute), or "false" (unmute)
+    void sendMicCommand(const std::string& target, const std::string& value);
+
+    /// @brief Send camera blind/unblind command
+    /// @param target Stream ID or "*" for all
+    /// @param blind true = blind (video off), false = unblind (video on)
+    void sendCameraCommand(const std::string& target, bool blind);
+
+    /// @brief Send hangup/kick command
+    /// @param target Stream ID to kick
+    void sendHangupCommand(const std::string& target);
+
+    /// @brief Send bitrate limit command
+    /// @param target Stream ID or "*" for all
+    /// @param bitrateKbps Bitrate limit in kbps
+    void sendBitrateCommand(const std::string& target, int bitrateKbps);
+
+    /// @brief Send scene state / tally command
+    /// @param visibility true = live (red tally), false = preview (green tally)
+    void sendSceneStateCommand(bool visibility);
+
+    // ===== Inbound Event Handlers (called from OBS frontend event callbacks) =====
+
+    /// @brief Handle iframe event from postMessage listener
+    /// @param eventData Parsed JSON event data from Director iframe
+    void onIframeEvent(const nlohmann::json& eventData);
+
+    /// @brief Called when iframe reports ready (vdoninja-iframe-ready event)
+    void onIframeReady();
+
+private:
+    RoomStateManager* roomState_;           ///< Non-owning pointer to room state manager
+    obs_source_t* directorSource_ = nullptr; ///< Private browser_source for Director page
+    std::string bridgeApiKey_;               ///< Unique API key for this bridge session
+    DirectorConfig currentConfig_;           ///< Current Director configuration
+
+    /// @brief Build Director URL with room name, password, cleanoutput, and API key
+    /// @param config Director configuration
+    /// @param apiKey Unique bridge API key
+    /// @return Complete Director URL
+    std::string buildDirectorUrl(const DirectorConfig& config, const std::string& apiKey) const;
+
+    /// @brief Generate 32-character random hex API key
+    /// @return Random hex string
+    std::string generateApiKey();
+
+    /// @brief Inject postMessage listener JavaScript into browser_source
+    /// Uses proc_handler_call with "execute_js" to inject the listener
+    void injectPostMessageListener();
+
+    /// @brief Send command JSON to iframe via execute_js
+    /// @param command JSON command object
+    void sendCommandToIframe(const nlohmann::json& command);
+
+    /// @brief Parse and dispatch iframe event to RoomStateManager
+    /// @param eventData Parsed JSON event from iframe
+    void parseAndDispatchEvent(const nlohmann::json& eventData);
 };

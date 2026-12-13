@@ -102,71 +102,48 @@ bool obs_module_load(void)
             "Plugin will load but guest sources will not function until obs-browser is installed.");
     }
 
-    // Initialize VdoBridge with Director URL
-    std::string directorUrl = "https://vdo.ninja/director";
-    g_vdo_bridge = VdoBridge::getInstance().init(directorUrl) ? &VdoBridge::getInstance() : nullptr;
-    if (!g_vdo_bridge) {
-        blog(LOG_WARNING, "[vdoninja-studio] Failed to initialize VdoBridge Director page.");
-    }
+    // Initialize VdoBridge with RoomStateManager for state mutations
+    g_vdo_bridge = new VdoBridge(g_room_state);
 
-    // Wire DirectorDock signals to RoomStateManager/VdoBridge callbacks
+    // Wire RoomStateManager callbacks to DirectorDock slots for UI updates
     if (g_director_dock && g_room_state) {
-        // Guest join/left events - wire to new RoomStateManager API
-        QObject::connect(g_director_dock, &DirectorDock::guestJoined,
-            [](const std::string& streamId, const std::string& label) {
-                if (g_room_state) {
-                    g_room_state->onGuestJoined(streamId, label);
-                }
-            });
+        g_room_state->onGuestJoinedCallback = [](const std::string& streamId, const std::string& label) {
+            if (g_director_dock) {
+                QMetaObject::invokeMethod(g_director_dock, "onGuestJoined",
+                    Q_ARG(QString, QString::fromStdString(streamId)),
+                    Q_ARG(QString, QString::fromStdString(label)));
+            }
+        };
 
-        QObject::connect(g_director_dock, &DirectorDock::guestLeft,
-            [](const std::string& streamId) {
-                if (g_room_state) {
-                    g_room_state->onGuestLeft(streamId);
-                }
-            });
+        g_room_state->onGuestLeftCallback = [](const std::string& streamId) {
+            if (g_director_dock) {
+                QMetaObject::invokeMethod(g_director_dock, "onGuestLeft",
+                    Q_ARG(QString, QString::fromStdString(streamId)));
+            }
+        };
 
-        // Tally changes
-        QObject::connect(g_director_dock, &DirectorDock::tallyChanged,
-            [](const std::string& streamId, int tally) {
-                if (g_room_state) {
-                    g_room_state->onGuestProgramStateChanged(streamId, tally == 2);
-                }
-            });
+        g_room_state->onGuestStateChangedCallback = [](const std::string& streamId, const GuestInfo& info) {
+            if (g_director_dock) {
+                // Update UI based on state changes
+                QMetaObject::invokeMethod(g_director_dock, "onTallyChanged",
+                    Q_ARG(QString, QString::fromStdString(streamId)),
+                    Q_ARG(int, info.isInProgram ? 2 : 0));
 
-        // Mic toggle
-        QObject::connect(g_director_dock, &DirectorDock::micToggled,
-            [](const std::string& streamId, bool mute) {
-                if (g_room_state) {
-                    g_room_state->onGuestMuteChanged(streamId, mute);
-                }
-            });
+                QMetaObject::invokeMethod(g_director_dock, "onMicToggled",
+                    Q_ARG(QString, QString::fromStdString(streamId)),
+                    Q_ARG(bool, info.isMuted));
 
-        // Blind toggle
-        QObject::connect(g_director_dock, &DirectorDock::blindToggled,
-            [](const std::string& streamId, bool blind) {
-                if (g_room_state) {
-                    g_room_state->onGuestVideoMuteChanged(streamId, blind);
-                }
-            });
-
-        // Guest kicked
-        QObject::connect(g_director_dock, &DirectorDock::guestKicked,
-            [](const std::string& streamId) {
-                if (g_room_state) {
-                    g_room_state->onGuestLeft(streamId);
-                }
-            });
-
-        // Bitrate changed
-        QObject::connect(g_director_dock, &DirectorDock::bitrateChanged,
-            [](const std::string& streamId, int bitrate) {
-                if (g_room_state) {
-                    // Stats update only has bitrate; packet loss and resolution unknown from dock
-                    g_room_state->onGuestStatsUpdated(streamId, bitrate, 0.0f, "");
-                }
-            });
+                QMetaObject::invokeMethod(g_director_dock, "onBlindToggled",
+                    Q_ARG(QString, QString::fromStdString(streamId)),
+                    Q_ARG(bool, info.isBlinded));
+            }
+        };
     }
+
+    // Wire DirectorDock button clicks to VdoBridge commands
+    // These would be triggered by DirectorDock UI actions
+    // For now, the DirectorDock.cpp has TODO comments for these connections
+    // In a full implementation, we'd connect the DirectorDock's button clicks to VdoBridge methods
 
     // Subscribe to OBS scene changed events for automatic tally lights
     if (g_vdo_bridge) {
@@ -179,6 +156,13 @@ bool obs_module_load(void)
 
 void obs_module_unload(void)
 {
+    // Clean up VdoBridge
+    if (g_vdo_bridge) {
+        g_vdo_bridge->stopDirector();
+        delete g_vdo_bridge;
+        g_vdo_bridge = nullptr;
+    }
+
     // Clean up RoomStateManager (unregister save callback first)
     if (g_room_state) {
         g_room_state->unregisterSaveCallback();
@@ -191,11 +175,5 @@ void obs_module_unload(void)
         obs_frontend_remove_dock("vdoninja_director_dock");
         delete g_director_dock;
         g_director_dock = nullptr;
-    }
-
-    // Clean up VdoBridge
-    if (g_vdo_bridge) {
-        g_vdo_bridge->cleanup();
-        g_vdo_bridge = nullptr;
     }
 }
