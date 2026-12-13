@@ -19,7 +19,13 @@ find_package(obs-frontend-api REQUIRED)
 find_package(Qt6 REQUIRED COMPONENTS Widgets Core Gui)
 
 # Plugin module
-add_library(vdoninja-studio MODULE src/plugin-main.cpp)
+add_library(vdoninja-studio MODULE
+    src/plugin-main.cpp
+    src/core/RoomStateManager.cpp
+    src/core/VdoBridge.cpp
+    src/ui/DirectorDock.cpp
+    src/sources/VdoGuestSource.cpp
+)
 
 # C++20 (compilerconfig resets to C++17; designated initializers require C++20 on MSVC)
 set_target_properties(vdoninja-studio PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
