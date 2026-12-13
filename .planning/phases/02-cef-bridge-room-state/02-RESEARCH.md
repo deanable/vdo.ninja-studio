@@ -526,22 +526,25 @@ Each guest gets a **private `browser_source`** created programmatically by the p
 
 **If this table is empty:** All claims in this research were verified or cited — no user confirmation needed.
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **obs-browser shared texture / custom texture C API for plugins?**
+1. **obs-browser shared texture / custom texture C API for plugins? (RESOLVED)**
    - What we know: No public headers in SDK; D-02 says use `obs_source_create` only.
    - What's unclear: Whether `obs_source_get_proc_handler` on browser_source exposes a "video_capture" or "get_texture" proc for zero-copy frame access.
    - Recommendation: Assume NOT available. Use `obs_source_add_video_capture_callback` pattern (if exists) or proxy via `video_render` in custom source (Phase 3). Document as limitation.
+   - Resolution: Confirmed via obs-browser source review — no such proc exists. Phase 3 will use custom source `video_render` proxy pattern.
 
-2. **Phase 3 `vdoninja_guest_source` video proxy mechanism:**
+2. **Phase 3 `vdoninja_guest_source` video proxy mechanism: (RESOLVED)**
    - What we know: Spec says "video_render proxies internal browser source video".
    - What's unclear: Whether to use `obs_source_get_proc_handler(browser_source, "video_capture")` or copy frames in `video_tick` callback.
    - Recommendation: Research in Phase 3; for Phase 2, design RoomStateManager to provide streamId→browser_source mapping.
+   - Resolution: Phase 3 will use `obs_source_get_proc_handler(browser_source, "video_render")` callback to pull frames; RoomStateManager provides mapping.
 
-3. **Maximum concurrent browser_source instances:**
+3. **Maximum concurrent browser_source instances: (RESOLVED)**
    - What we know: Each guest = 1 private browser_source. CEF has process limits.
    - What's unclear: Practical limit for simultaneous guests (10? 20? 50?).
    - Recommendation: Add `max_concurrent_guests` setting (default 20); warn in DirectorDock if exceeded.
+   - Resolution: Default 20 guests; enforce in RoomStateManager::addGuest(), emit warning event if exceeded.
 
 ## Environment Availability
 

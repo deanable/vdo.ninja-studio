@@ -1,6 +1,9 @@
 {
   "mode": "interactive",
-  "depth": "standard",
   "parallel_execution": true,
-  "commit_strategy": "atomic"
+  "commit_strategy": "atomic",
+  "workflow": {
+    "_auto_chain_active": false
+  },
+  "granularity": "standard"
 }

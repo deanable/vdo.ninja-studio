@@ -1,9 +1,3 @@
-Here is a complete, production-ready spec.md file tailored for an AI coding agent. It uses the pragmatic Managed CEF/Browser + IFrame API architecture (which avoids rewriting WebRTC codecs in C++ while delivering a 100% native OBS user experience).
-
-You can save this directly as spec.md in your project root and instruct your agent to scaffold the repository from it.
-
-markdown
-
 \# Technical Specification: VDO.Ninja Studio (OBS Studio Plugin)
 
 

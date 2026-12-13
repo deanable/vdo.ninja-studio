@@ -28,10 +28,16 @@ Plans:
 
 **Deliverables:**
 - `src/core/RoomStateManager.hpp/.cpp` — GuestInfo struct, mutex-guarded registry, persistence via frontend save callback, event dispatcher
-- `src/core/VdoBridge.hpp/.cpp` — QCefWidget setup, Director URL construction, postMessage listener injection, JSON event parsing (push-connection, view-connection, director-state, stats, track-muted, video-blinded)
-- Outbound command senders: mic, blind, kick, bitrate, tally
+- `src/core/VdoBridge.hpp/.cpp` — Private browser_source setup, Director URL construction, postMessage listener injection, JSON event parsing (guest-connected, director-connected, joining-room, remote-mute-state, remote-video-mute-state, remoteStats, guestList), outbound command senders (mic, camera, hangup, bitrate, sceneState)
 
 **Validation:** With room started, real guests joining/leaving appear/disappear in the C++ registry; persistence round-trips across OBS restart.
+
+**Plans:** 3 plans
+
+Plans:
+- [ ] 02-01-PLAN.md — RoomStateManager: GuestInfo struct, thread-safe registry, persistence via obs_frontend_save_callback, event dispatch
+- [ ] 02-02-PLAN.md — VdoBridge: Private browser_source for Director page, postMessage listener injection, iframe event parsing, outbound command senders
+- [ ] 02-03-PLAN.md — Integration: Wire DirectorDock to RoomStateManager/VdoBridge, verify persistence round-trip, clean shutdown
 
 ---
 
