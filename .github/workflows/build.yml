@@ -1,0 +1,41 @@
+name: Build Windows
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  build:
+    name: Build Windows MSVC
+    runs-on: windows-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure CMake
+        run: cmake --preset windows-msvc
+        shell: cmd
+
+      - name: Build
+        run: cmake --build --preset windows-msvc-release
+        shell: cmd
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: vdoninja-studio-windows
+          path: |
+            build/RelWithDebInfo/vdoninja-studio.dll
+            build/RelWithDebInfo/vdoninja-studio.json
+          retention-days: 30
+
+      - name: Verify artifacts
+        run: |
+          if exist build\RelWithDebInfo\vdoninja-studio.dll echo "DLL found" && dir build\RelWithDebInfo\vdoninja-studio.dll
+          if exist build\RelWithDebInfo\vdoninja-studio.json echo "JSON found" && dir build\RelWithDebInfo\vdoninja-studio.json
+        shell: cmd
