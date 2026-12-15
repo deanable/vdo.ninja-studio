@@ -42,11 +42,14 @@ struct VdoGuestSourceData {
 /// @brief Instance data for one vdoninja_guest_source.
 ///
 /// OBS owns this struct: create() returns it and destroy() frees it. The struct
-/// owns one reference to the private browser_source that shows the guest view.
-/// video_render() forwards the picture of that browser_source.
+/// owns up to two private browser_sources (one for video, one for audio).
+/// video_render() forwards the picture of the video browser_source.
+/// audio_render() forwards the audio of the audio browser_source (or video if same).
 struct VdoGuestSourceInstance {
-    std::string streamId;               ///< VDO.Ninja stream ID
-    obs_source_t* browser = nullptr;    ///< Owned browser_source, or nullptr
+    std::string videoStreamId;          ///< Video source stream ID
+    std::string audioStreamId;          ///< Audio source stream ID
+    obs_source_t* videoBrowser = nullptr;   ///< Owned video browser_source, or nullptr
+    obs_source_t* audioBrowser = nullptr;   ///< Owned audio browser_source, or nullptr
 };
 
 class RoomStateManager;
@@ -73,6 +76,12 @@ public:
     /// @brief Release the browser_source and free the instance data.
     /// @param instance Pointer from createInstance(); nullptr is accepted.
     void destroyInstance(VdoGuestSourceInstance* instance);
+
+    /// @brief Update an existing instance with new settings.
+    /// @param instance Pointer from createInstance().
+    /// @param settings New settings to apply.
+    /// @return true if instance was recreated, false if update failed.
+    bool updateInstance(VdoGuestSourceInstance* instance, obs_data_t* settings);
 
     /// @brief Drop all cached guest state. Call on disconnect and on unload.
     void clearState();

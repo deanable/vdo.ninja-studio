@@ -67,6 +67,7 @@ signals:
     void micToggled(const std::string& streamId, bool mute);
     void blindToggled(const std::string& streamId, bool blind);
     void guestKicked(const std::string& streamId);
+    void guestOnAirToggled(const std::string& streamId, bool onAir);
 
 private:
     // Login panel widgets
@@ -94,6 +95,9 @@ private:
     QWidget* bitrateBar;
     QSpinBox* roomBitrateSpin;
     QPushButton* bitrateApplyButton;
+
+    // Scene selector for On/Air (VDO scenes 1-8)
+    QSpinBox* sceneSelectorSpin;
 
     // Guest list table
     QTableWidget* guestTable;
@@ -135,6 +139,8 @@ private slots:
     void onToggleRoomManagement();
     void onTerminateRoom();
     void onCreateRoom();
+    void onSceneSelectorChanged(int scene);
+    void onGuestOnAirToggled(const std::string& streamId, bool onAir);
 
     // Signal handlers for when RoomStateManager/VdoBridge events occur
     void onGuestJoined(const std::string& streamId, const std::string& label);

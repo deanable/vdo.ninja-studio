@@ -69,6 +69,7 @@ DirectorDock::DirectorDock(QWidget* parent) : QWidget(parent),
     bitrateBar(nullptr),
     roomBitrateSpin(nullptr),
     bitrateApplyButton(nullptr),
+    sceneSelectorSpin(nullptr),
     guestTable(nullptr),
     roomStateManager_(nullptr),
     vdoBridge_(nullptr)
@@ -244,6 +245,18 @@ void DirectorDock::setupRoomBar() {
     connect(roomMgmtToggleButton, &QPushButton::clicked, this, &DirectorDock::onToggleRoomManagement);
     roomLayout->addWidget(roomMgmtToggleButton);
 
+    // Scene selector for On/Air (VDO scenes 1-8)
+    auto* sceneLabel = new QLabel(QObject::tr("Program Scene:"), roomContainer);
+    roomLayout->addWidget(sceneLabel);
+
+    sceneSelectorSpin = new QSpinBox(roomContainer);
+    sceneSelectorSpin->setObjectName("sceneSelectorSpin");
+    sceneSelectorSpin->setRange(1, 8);
+    sceneSelectorSpin->setValue(1);
+    sceneSelectorSpin->setToolTip(QObject::tr("VDO.Ninja program scene number (1-8) for On/Air toggle."));
+    connect(sceneSelectorSpin, QOverload<int>::of(&QSpinBox::valueChanged), this, &DirectorDock::onSceneSelectorChanged);
+    roomLayout->addWidget(sceneSelectorSpin);
+
     // Add stretch to push things left
     roomLayout->addStretch();
 
@@ -290,12 +303,13 @@ void DirectorDock::onApplyRoomBitrate() {
 }
 
 void DirectorDock::setupGuestTable() {
-    guestTable = new QTableWidget(0, 7, this);
+    guestTable = new QTableWidget(0, 8, this);
     guestTable->setHorizontalHeaderLabels({
         QObject::tr("Name"),
         QObject::tr("Tally"),
         QObject::tr("Mute"),
         QObject::tr("Blind"),
+        QObject::tr("On/Air"),
         QObject::tr("Bitrate"),
         QObject::tr("Resolution"),
         QObject::tr("Kick")
@@ -492,6 +506,11 @@ void DirectorDock::loadSettings() {
     if (roomPasswordEdit) {
         roomPasswordEdit->setText(settings.value("roomPassword", "").toString());
     }
+
+    // Load program scene selector
+    if (sceneSelectorSpin) {
+        sceneSelectorSpin->setValue(settings.value("programScene", 1).toInt());
+    }
 }
 
 void DirectorDock::saveSettings() {
@@ -563,6 +582,15 @@ void DirectorDock::onCreateRoom() {
     // Switch back to guests view and focus room name
     if (bottomStack) bottomStack->setCurrentIndex(0);
     if (roomNameEdit) roomNameEdit->setFocus();
+}
+
+void DirectorDock::onSceneSelectorChanged(int scene) {
+    QSettings settings("VDO.Ninja", "Studio");
+    settings.setValue("programScene", scene);
+}
+
+void DirectorDock::onGuestOnAirToggled(const std::string& streamId, bool onAir) {
+    emit guestOnAirToggled(streamId, onAir);
 }
 
 void DirectorDock::copyInviteLink(const QString& name, const QString& pushId) {
@@ -697,6 +725,18 @@ void DirectorDock::addGuestRow(const VdoGuestSourceData& data) {
     resolutionItem->setTextAlignment(Qt::AlignCenter);
     guestTable->setItem(row, 5, resolutionItem);
 
+    // On/Air column (toggle guest in/out of selected program scene)
+    auto* onAirBtn = new QPushButton(data.onAir ? QObject::tr("On Air") : QObject::tr("Off Air"), this);
+    connect(onAirBtn, &QPushButton::clicked, [this, data, onAirBtn]() {
+        bool willBeOnAir = (onAirBtn->text() == QObject::tr("Off Air"));
+        if (vdoBridge_ && sceneSelectorSpin) {
+            int scene = sceneSelectorSpin->value();
+            vdoBridge_->sendAddSceneCommand(data.streamId, scene);
+        }
+        onAirBtn->setText(willBeOnAir ? QObject::tr("On Air") : QObject::tr("Off Air"));
+    });
+    guestTable->setCellWidget(row, 4, onAirBtn);
+
     // Kick column
     auto* kickBtn = new QPushButton(QObject::tr("Kick"), this);
     connect(kickBtn, &QPushButton::clicked, [this, data]() {
@@ -709,7 +749,7 @@ void DirectorDock::addGuestRow(const VdoGuestSourceData& data) {
             removeGuestRow(streamId);
         }, Qt::QueuedConnection);
     });
-    guestTable->setCellWidget(row, 6, kickBtn);
+    guestTable->setCellWidget(row, 7, kickBtn);
 
     guests.push_back(data);
 }

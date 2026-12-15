@@ -282,6 +282,20 @@ void VdoBridge::sendHangupCommand(const std::string& target) {
     blog(LOG_DEBUG, "[VdoBridge] sendHangupCommand: target=%s", target.c_str());
 }
 
+void VdoBridge::sendAddSceneCommand(const std::string& target, int scene) {
+    if (target.empty()) {
+        blog(LOG_WARNING, "[VdoBridge] sendAddSceneCommand: empty target");
+        return;
+    }
+    if (scene < 1 || scene > 8) {
+        blog(LOG_WARNING, "[VdoBridge] sendAddSceneCommand: invalid scene %d", scene);
+        return;
+    }
+
+    sendApiCommand("addScene", target, std::to_string(scene));
+    blog(LOG_DEBUG, "[VdoBridge] sendAddSceneCommand: target=%s, scene=%d", target.c_str(), scene);
+}
+
 void VdoBridge::sendBitrateCommand(const std::string& target, int bitrateKbps) {
     if (bitrateKbps < 0) {
         blog(LOG_WARNING, "[VdoBridge] sendBitrateCommand: invalid bitrate %d", bitrateKbps);

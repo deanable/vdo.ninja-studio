@@ -56,6 +56,7 @@ add_library(vdoninja-studio MODULE
     src/core/VdoBridge.cpp
     src/ui/DirectorDock.cpp
     src/sources/VdoGuestSource.cpp
+    src/sources/VdoOutputSource.cpp
 )
 
 # C++20 (designated initializers require C++20 on MSVC)

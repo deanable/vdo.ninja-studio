@@ -97,6 +97,11 @@ public:
     /// @param target Guest stream ID
     void sendHangupCommand(const std::string& target);
 
+    /// @brief Toggle a guest in or out of a director scene (1-8)
+    /// @param target Guest stream ID
+    /// @param scene Scene number (1-8)
+    void sendAddSceneCommand(const std::string& target, int scene);
+
     /// @brief Limit the incoming bitrate of the whole room
     /// @note The VDO.Ninja API has no per-guest bitrate command. A per-guest
     ///       target is rejected with a log message instead of changing every

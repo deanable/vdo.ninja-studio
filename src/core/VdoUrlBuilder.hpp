@@ -69,7 +69,7 @@ inline std::string normalizeHostUrl(const std::string& hostUrl) {
     return h;
 }
 
-/// Build the Director page URL.
+/// Build the Director page URL (legacy overload without codec/bitrate).
 /// Example: https://vdo.ninja/?director=<room>&password=<pass>&cleanoutput&api=<key>
 /// When apiKey is empty the URL has no API parameter, so it opens a normal
 /// Director page (a co-director link).
@@ -85,6 +85,29 @@ inline std::string buildDirectorUrl(const std::string& hostUrl,
     url += "&cleanoutput";
     if (!apiKey.empty()) {
         url += "&api=" + encodeQueryValue(apiKey);
+    }
+    return url;
+}
+
+/// Build the Director page URL with codec, bitrate, and cleanoutput options.
+/// Example: https://vdo.ninja/?director=<room>&password=<pass>&cleanoutput&bitrate=<kbps>&codec=<codec>
+inline std::string buildDirectorUrl(const std::string& hostUrl,
+                                    const std::string& roomName,
+                                    const std::string& password,
+                                    int bitrateKbps,
+                                    const std::string& codec,
+                                    bool cleanOutput = true) {
+    std::string url = normalizeHostUrl(hostUrl) + "/?director=" +
+                      encodeQueryValue(sanitizeRoomName(roomName));
+    if (!password.empty()) {
+        url += "&password=" + encodeQueryValue(password);
+    }
+    if (cleanOutput) {
+        url += "&cleanoutput";
+    }
+    url += "&bitrate=" + std::to_string(bitrateKbps);
+    if (!codec.empty()) {
+        url += "&codec=" + encodeQueryValue(codec);
     }
     return url;
 }
