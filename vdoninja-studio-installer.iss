@@ -15,6 +15,8 @@ OutputBaseFilename=vdoninja-studio-setup
 
 [Files]
 Source: "build\RelWithDebInfo\vdoninja-studio.dll"; DestDir:{commonpf64}\obs-studio\obs-plugins\64bit
+Source: "build\rundir\RelWithDebInfo\vdoninja-studio\vdoninja-studio.json"; DestDir:{commonpf64}\obs-studio\obs-plugins\64bit\vdoninja-studio
+Source: "build\rundir\RelWithDebInfo\vdoninja-studio\locale\*"; DestDir:{commonpf64}\obs-studio\obs-plugins\64bit\vdoninja-studio\locale; Flags: recursesubdirs
 
 [Icons]
 
@@ -23,3 +25,4 @@ Filename: "{cmd}"; Parameters: "/c echo vdo.ninja Director plugin installed to {
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{commonpf64}\obs-studio\obs-plugins\64bit\vdoninja-studio.dll"
+Type: filesandordirs; Name: "{commonpf64}\obs-studio\obs-plugins\64bit\vdoninja-studio"
