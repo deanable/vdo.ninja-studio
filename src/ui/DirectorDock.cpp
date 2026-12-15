@@ -726,7 +726,7 @@ void DirectorDock::addGuestRow(const VdoGuestSourceData& data) {
     guestTable->setItem(row, 5, resolutionItem);
 
     // On/Air column (toggle guest in/out of selected program scene)
-    auto* onAirBtn = new QPushButton(data.onAir ? QObject::tr("On Air") : QObject::tr("Off Air"), this);
+    auto* onAirBtn = new QPushButton(data.tally > 0 ? QObject::tr("On Air") : QObject::tr("Off Air"), this);
     connect(onAirBtn, &QPushButton::clicked, [this, data, onAirBtn]() {
         bool willBeOnAir = (onAirBtn->text() == QObject::tr("Off Air"));
         if (vdoBridge_ && sceneSelectorSpin) {

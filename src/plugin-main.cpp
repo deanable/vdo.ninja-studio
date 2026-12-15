@@ -106,7 +106,8 @@ static bool vdoninja_guest_source_audio_render(void* data, uint64_t* ts_out, str
         return false;
     }
     // Forward audio from the audio browser_source
-    return obs_source_get_audio_mix(instance->audioBrowser, audio_output);
+    obs_source_get_audio_mix(instance->audioBrowser, audio_output);
+    return true;
 }
 
 // Zero-initialized at namespace scope; fields are set in

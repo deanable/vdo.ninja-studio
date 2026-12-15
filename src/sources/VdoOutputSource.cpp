@@ -209,12 +209,14 @@ static void vdoninja_output_source_video_render(void* data, gs_effect_t* effect)
     UNUSED_PARAMETER(effect);
 }
 
-static bool vdoninja_output_source_audio_render(void* data, uint64_t* ts_out, struct obs_source_audio_mix* audio_output, uint32_t mixers, size_t channels, size_t sample_rate) {
+static bool vdoninja_output_source_audio_render(void* data, uint64_t* ts_out, struct obs_source_audio_mix* audio_output, uint32_t mixers, size_t channels, size_t sample_rate)
+{
     auto* instance = static_cast<VdoOutputSourceInstance*>(data);
     if (!instance || !instance->browser) {
         return false;
     }
-    return obs_source_get_audio_mix(instance->browser, audio_output);
+    obs_source_get_audio_mix(instance->browser, audio_output);
+    return true;
 }
 
 static obs_properties_t* vdoninja_output_source_properties(void* unused) {
