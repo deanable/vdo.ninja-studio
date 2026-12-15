@@ -15,14 +15,39 @@ include(helpers)
 find_package(libobs REQUIRED)
 find_package(obs-frontend-api REQUIRED)
 
-# Qt6 via prebuilt obs-deps (auto-downloaded by buildspec)
-find_package(Qt6 REQUIRED COMPONENTS Widgets Core Gui)
+# obs-browser provides the browser_source type and CEF proc handlers.
+# Find it when a find module is available.
+find_package(obs-browser QUIET)
 
-# Find nlohmann/json (bundled with obs-deps)
+# Qt6 via prebuilt obs-deps (auto-downloaded by buildspec)
+# Network is used by VdoBridge to call the VDO.Ninja remote API.
+find_package(Qt6 REQUIRED COMPONENTS Widgets Core Gui Network)
+
+# Find nlohmann/json (bundled with obs-deps).
+# Locate the obs-deps install directory instead of a hard-coded version.
+set(OBS_DEPS_ROOT "")
+file(GLOB OBS_DEPS_CANDIDATES
+    "${CMAKE_CURRENT_SOURCE_DIR}/.deps/obs-deps-*"
+    "${CMAKE_CURRENT_SOURCE_DIR}/.deps/obs-deps-qt6-*"
+)
+foreach(OBS_DEPS_CANDIDATE IN LISTS OBS_DEPS_CANDIDATES)
+    if(EXISTS "${OBS_DEPS_CANDIDATE}/include")
+        # Use a separate variable: CMake clears the foreach loop
+        # variable itself after endforeach, so reuse would lose it.
+        set(OBS_DEPS_ROOT "${OBS_DEPS_CANDIDATE}")
+        break()
+    endif()
+endforeach()
+if(NOT OBS_DEPS_ROOT)
+    message(FATAL_ERROR "Could not locate the obs-deps install directory")
+endif()
 find_path(NLOHMANN_JSON_INCLUDE_DIR nlohmann/json.hpp
-    PATHS "${CMAKE_CURRENT_SOURCE_DIR}/.deps/obs-deps-2025-07-11-x64/include"
+    PATHS "${OBS_DEPS_ROOT}/include"
     NO_DEFAULT_PATH
 )
+if(NOT NLOHMANN_JSON_INCLUDE_DIR)
+    message(FATAL_ERROR "nlohmann/json.hpp not found in ${OBS_DEPS_ROOT}/include")
+endif()
 
 # Plugin module
 add_library(vdoninja-studio MODULE
@@ -33,7 +58,7 @@ add_library(vdoninja-studio MODULE
     src/sources/VdoGuestSource.cpp
 )
 
-# C++20 (compilerconfig resets to C++17; designated initializers require C++20 on MSVC)
+# C++20 (designated initializers require C++20 on MSVC)
 set_target_properties(vdoninja-studio PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 
 target_link_libraries(vdoninja-studio PRIVATE
@@ -42,12 +67,17 @@ target_link_libraries(vdoninja-studio PRIVATE
     Qt6::Widgets
     Qt6::Core
     Qt6::Gui
+    # Windows HTTPS stack: Qt in OBS has no TLS backend, so the API calls use
+    # WinHTTP (src/core/WinHttpGet.hpp) instead of Qt Network.
+    winhttp
 )
 
-target_include_directories(vdoninja-studio PRIVATE src ${NLOHMANN_JSON_INCLUDE_DIR})
+# Link obs-browser when it was found.
+if(TARGET OBS::obs-browser)
+    target_link_libraries(vdoninja-studio PRIVATE OBS::obs-browser)
+endif()
 
-# C++20 required for designated initializers with MSVC
-set_target_properties(vdoninja-studio PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+target_include_directories(vdoninja-studio PRIVATE src ${NLOHMANN_JSON_INCLUDE_DIR})
 
 # Generate plugin JSON metadata
 set_target_properties_plugin(vdoninja-studio PROPERTIES OUTPUT_NAME "vdoninja-studio")

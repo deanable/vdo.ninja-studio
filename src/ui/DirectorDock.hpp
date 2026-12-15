@@ -23,12 +23,18 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
 #include <QtWidgets/QHBoxLayout>
 #include <QtWidgets/QLineEdit>
 #include <QtWidgets/QPushButton>
+#include <QtWidgets/QToolButton>
 #include <QtWidgets/QTableWidget>
 #include <QtWidgets/QTableWidgetItem>
 #include <QtWidgets/QGroupBox>
 #include <QtWidgets/QFrame>
 #include <QtWidgets/QSlider>
 #include <QtWidgets/QHeaderView>
+#include <QtWidgets/QComboBox>
+#include <QtWidgets/QSpinBox>
+#include <QtWidgets/QStackedWidget>
+#include <QtCore/QSettings>
+#include <QtCore/QTimer>
 #include <vector>
 #include <string>
 
@@ -45,6 +51,12 @@ public:
     void setRoomPassword(const std::string& password);
     void setRoomStarted(bool started);
 
+    // RoomStateManager integration
+    void setRoomStateManager(class RoomStateManager* manager);
+
+    // VdoBridge integration
+    void setVdoBridge(class VdoBridge* bridge);
+
     // Guest list accessor
     std::vector<VdoGuestSourceData> getGuestData() const;
 
@@ -55,18 +67,42 @@ signals:
     void micToggled(const std::string& streamId, bool mute);
     void blindToggled(const std::string& streamId, bool blind);
     void guestKicked(const std::string& streamId);
-    void bitrateChanged(const std::string& streamId, int bitrate);
 
 private:
+    // Login panel widgets
+    QWidget* loginPanel;
+    QWidget* fullUIContainer;
+    QComboBox* serverComboBox;
+    QLineEdit* customUrlEdit;
+    QPushButton* connectButton;
+
+    // Bottom view switcher (Guests vs Room Management)
+    QStackedWidget* bottomStack;
+    QWidget* roomManagementPanel;
+    QTableWidget* roomTable;
+    QPushButton* roomMgmtToggleButton;
+
     // Room bar widgets
     QLineEdit* roomNameEdit;
     QLineEdit* roomPasswordEdit;
     QPushButton* startButton;
     QPushButton* disconnectButton;
-    QPushButton* copyInviteButton;
+    QToolButton* copyInviteButton;
+    QPushButton* settingsButton;
+
+    // Room-wide bitrate bar (the API applies "bitrate" to the whole room)
+    QWidget* bitrateBar;
+    QSpinBox* roomBitrateSpin;
+    QPushButton* bitrateApplyButton;
 
     // Guest list table
     QTableWidget* guestTable;
+
+    // RoomStateManager
+    class RoomStateManager* roomStateManager_;
+
+    // VdoBridge
+    class VdoBridge* vdoBridge_;
     std::vector<VdoGuestSourceData> guests;
 
     // Room state
@@ -74,15 +110,31 @@ private:
 
     // Helper methods
     void setupRoomBar();
+    void setupBitrateBar();
     void setupGuestTable();
     void refreshGuestTable();
     void addGuestRow(const VdoGuestSourceData& data);
     void removeGuestRow(const std::string& streamId);
+    void setupToolbar();
+    void onOpenSettings();
+    void loadSettings();
+    void saveSettings();
+    void setupRoomManagement();
+    void refreshRoomTable();
+    void copyInviteLink(const QString& name, const QString& pushId);
 
 private slots:
+    void onConnect();
     void onStartRoom();
     void onDisconnect();
+    void onApplyRoomBitrate();
     void onCopyInvite();
+    void onCopyInviteWithName();
+    void onCopyInviteWithId();
+    void onCopyCoDirectorLink();
+    void onToggleRoomManagement();
+    void onTerminateRoom();
+    void onCreateRoom();
 
     // Signal handlers for when RoomStateManager/VdoBridge events occur
     void onGuestJoined(const std::string& streamId, const std::string& label);
@@ -91,5 +143,4 @@ private slots:
     void onMicToggled(const std::string& streamId, bool mute);
     void onBlindToggled(const std::string& streamId, bool blind);
     void onGuestKicked(const std::string& streamId);
-    void onBitrateChanged(const std::string& streamId, int bitrate);
 };

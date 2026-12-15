@@ -3,7 +3,7 @@ phase: 02-cef-bridge-room-state
 plan: 02b
 type: execute
 wave: 3
-depends_on: [02-01, 02-02]
+depends_on: ["02-01", "02-02"]
 files_modified:
   - src/core/VdoBridge.cpp
   - src/plugin-main.cpp

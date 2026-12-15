@@ -24,6 +24,7 @@ Makefile
 *.exe
 
 # IDE files
+.vs/
 .vscode/
 .idea/
 *.user
@@ -59,3 +60,12 @@ __pycache__/
 
 # Auto-downloaded dependencies
 .deps/
+
+# Generated solution file
+*.slnx
+
+# Sensitive files
+docs/ftp auth.txt
+
+# Claude
+.claude/

@@ -1,5 +1,4 @@
-/*
-VDO.Ninja Studio
+/* VDO.Ninja Studio
 Copyright (C) 2025 Wednesday Solutions <hello@wednesday.is>
 
 This program is free software; you can redistribute it and/or modify
@@ -19,85 +18,158 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
 #include "sources/VdoGuestSource.hpp"
 #include "core/RoomStateManager.hpp"
 #include "core/VdoBridge.hpp"
+#include "core/VdoUrlBuilder.hpp"
 
-VdoGuestSourceManager& VdoGuestSourceManager::getInstance() {
-    static VdoGuestSourceManager instance;
-    return instance;
-}
+#include <obs-module.h>
 
-VdoGuestSourceManager::VdoGuestSourceManager() {
-}
+#include <algorithm>
+#include <new>
+
+// Single global manager instance (no static singleton).
+VdoGuestSourceManager vdo_guest_source_manager;
+
+VdoGuestSourceManager::VdoGuestSourceManager() {}
 
 VdoGuestSourceManager::~VdoGuestSourceManager() {
-    // Clean up all private browser_sources
+    // OBS destroys every source before the module unloads, so no instance
+    // should be left here. Only log; do not touch OBS after unload.
     std::lock_guard<std::mutex> lock(mutex);
-    for (auto& pair : guests) {
-        if (pair.second.privateSource) {
-            obs_source_release(pair.second.privateSource);
-            pair.second.privateSource = nullptr;
-        }
+    if (!instances.empty()) {
+        blog(LOG_WARNING, "VdoGuestSource: %zu guest source instance(s) still live at unload",
+             instances.size());
     }
+    instances.clear();
     guests.clear();
 }
 
-void VdoGuestSourceManager::createGuestSource(obs_data_t* settings, obs_source_t* source) {
-    UNUSED_PARAMETER(settings);
-    UNUSED_PARAMETER(source);
+void VdoGuestSourceManager::init(RoomStateManager* roomState, VdoBridge* vdoBridge) {
+    roomState_ = roomState;
+    vdoBridge_ = vdoBridge;
+}
 
-    // Get the stream ID from the guest source properties
-    // In Phase 3, this comes from the guest dropdown selection
-    std::string streamId = "";  // Will be set from property
-    std::string label = obs_module_text("VdoGuestSource.Name");
+VdoGuestSourceInstance* VdoGuestSourceManager::createInstance(obs_data_t* settings, obs_source_t* source) {
+    // streamId from settings, or from the source name.
+    std::string streamId;
+    if (settings) {
+        const char* sid = obs_data_get_string(settings, "streamId");
+        if (sid && *sid) {
+            streamId = sid;
+        }
+    }
+    if (streamId.empty() && source) {
+        streamId = obs_source_get_name(source);
+    }
+    if (streamId.empty()) {
+        blog(LOG_WARNING, "VdoGuestSource: create called without streamId");
+        return nullptr;
+    }
 
-    // Create private browser_source for this guest
-    // Uses obs-browser's internal browser_source with reroute_audio
-    obs_source_t* privateSource = obs_get_source_by_name("browser_source");
-    if (privateSource) {
-        // Create a copy/instance for this guest
-        obs_data_t* props = obs_source_get_settings(privateSource);
-        // Set solo-view URL: ?view=<streamId>&room=<room>&password=<pass>&solo&cleanoutput&bitrate=<bitrate>&codec=h264
-        std::string soloUrl = "?view=" + streamId + "&cleanoutput&bitrate=128&codec=h264";
-        obs_data_set_string(props, "solo_url", soloUrl.c_str());
-        obs_data_set_bool(props, "reroute_audio", true);
+    // Resolve label, host, room, password, bitrate and codec.
+    std::string label = "Guest";
+    std::string room;
+    std::string password;
+    int bitrateKbps = 4000;
+    std::string codec = "h264";
 
-        privateSource = obs_source_create("browser_source", "vdoninja_guest_", props, nullptr);
-        obs_data_release(props);
-
-        if (privateSource) {
-            // TODO: obs_source_add_update_listener doesn't exist in OBS API
-            // Handle source updates via other mechanism
+    if (roomState_) {
+        room = roomState_->getRoomName();
+        password = roomState_->getPassword();
+        auto guestInfo = roomState_->getGuest(streamId);
+        if (guestInfo.has_value() && !guestInfo.value().label.empty()) {
+            label = guestInfo.value().label;
+        }
+    }
+    if (settings) {
+        const char* c = obs_data_get_string(settings, "codec");
+        if (c && *c) {
+            codec = c;
+        }
+        long long b = obs_data_get_int(settings, "bitrate");
+        if (b > 0) {
+            bitrateKbps = static_cast<int>(b);
         }
     }
 
-    // Register in our manager
-    std::lock_guard<std::mutex> lock(mutex);
-    VdoGuestSourceData data;
-    data.streamId = streamId;
-    data.label = label;
-    data.mute = false;
-    data.blind = false;
-    data.tally = 0;
-    data.bitrate = 128;
-    data.packetLoss = 0.0f;
-    data.resolution = "1280x720";
-    data.hasPrivateSource = (privateSource != nullptr);
-    data.privateSource = privateSource;
+    // Build the solo view URL for this stream using the shared builder.
+    std::string soloUrl = vdoUrl::buildSoloViewUrl("https://vdo.ninja", streamId, label, room, password,
+                                                  bitrateKbps, codec);
 
-    guests[streamId] = data;
+    // Create the private browser_source that shows the guest view.
+    obs_data_t* props = obs_data_create();
+    obs_data_set_string(props, "url", soloUrl.c_str());
+    obs_data_set_bool(props, "reroute_audio", true);
+    obs_data_set_int(props, "width", 1920);
+    obs_data_set_int(props, "height", 1080);
+    const std::string browserName = "vdo_guest_" + streamId;
+    obs_source_t* browser = obs_source_create_private("browser_source", browserName.c_str(), props);
+    obs_data_release(props);
+
+    if (!browser) {
+        blog(LOG_WARNING, "VdoGuestSource: browser_source not available; guest %s shows no picture",
+             streamId.c_str());
+        return nullptr;
+    }
+
+    // obs_source_create_private returns one reference owned by the caller.
+    // VdoGuestSourceInstance owns it and destroyInstance() releases it.
+    VdoGuestSourceInstance* instance = new (std::nothrow) VdoGuestSourceInstance();
+    if (!instance) {
+        obs_source_release(browser);
+        blog(LOG_ERROR, "VdoGuestSource: out of memory for guest %s", streamId.c_str());
+        return nullptr;
+    }
+    instance->streamId = streamId;
+    instance->browser = browser;
+
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        // Keep state that the polls already stored for this guest.
+        if (guests.find(streamId) == guests.end()) {
+            VdoGuestSourceData data;
+            data.streamId = streamId;
+            data.label = label;
+            guests[streamId] = data;
+        }
+        instances.push_back(instance);
+    }
+
+    blog(LOG_INFO, "VdoGuestSource: created guest source for stream %s, browser=%p",
+         streamId.c_str(), (void*)browser);
+
+    return instance;
 }
 
-void VdoGuestSourceManager::destroyGuestSource(obs_source_t* source) {
+void VdoGuestSourceManager::destroyInstance(VdoGuestSourceInstance* instance) {
+    if (!instance) {
+        return;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        instances.erase(std::remove(instances.begin(), instances.end(), instance), instances.end());
+    }
+
+    if (instance->browser) {
+        // Ask the page to stop before the reference is dropped.
+        obs_data_t* settings = obs_data_create();
+        obs_data_set_bool(settings, "shutdown", true);
+        obs_source_update(instance->browser, settings);
+        obs_data_release(settings);
+
+        obs_source_release(instance->browser);
+        instance->browser = nullptr;
+    }
+
+    blog(LOG_INFO, "VdoGuestSource: destroyed guest source for %s", instance->streamId.c_str());
+    delete instance;
+}
+
+void VdoGuestSourceManager::clearState() {
     std::lock_guard<std::mutex> lock(mutex);
-    // Find and remove this guest
-    for (auto it = guests.begin(); it != guests.end(); ++it) {
-        if (it->second.privateSource == source) {
-            if (it->second.privateSource) {
-                obs_source_release(it->second.privateSource);
-                it->second.privateSource = nullptr;
-            }
-            guests.erase(it);
-            break;
-        }
+    guests.clear();
+    if (!instances.empty()) {
+        blog(LOG_WARNING, "VdoGuestSource: %zu guest source instance(s) still live during clear",
+             instances.size());
     }
 }
 
@@ -113,6 +185,7 @@ VdoGuestSourceData VdoGuestSourceManager::getGuestData(const std::string& stream
 std::vector<VdoGuestSourceData> VdoGuestSourceManager::getAllGuestData() const {
     std::lock_guard<std::mutex> lock(mutex);
     std::vector<VdoGuestSourceData> result;
+    result.reserve(guests.size());
     for (const auto& pair : guests) {
         result.push_back(pair.second);
     }
@@ -121,14 +194,29 @@ std::vector<VdoGuestSourceData> VdoGuestSourceManager::getAllGuestData() const {
 
 void VdoGuestSourceManager::updateGuestData(const VdoGuestSourceData& data) {
     std::lock_guard<std::mutex> lock(mutex);
-    guests[data.streamId] = data;
+    auto it = guests.find(data.streamId);
+    if (it == guests.end()) {
+        // Unknown guest: do not add a row for a guest that never joined.
+        return;
+    }
+    it->second.label = data.label;
+    it->second.mute = data.mute;
+    it->second.blind = data.blind;
+    it->second.tally = data.tally;
+    it->second.bitrate = data.bitrate;
+    it->second.packetLoss = data.packetLoss;
+    it->second.resolution = data.resolution;
 }
 
-obs_source_t* VdoGuestSourceManager::getPrivateSource(const std::string& streamId) {
-    std::lock_guard<std::mutex> lock(mutex);
-    auto it = guests.find(streamId);
-    if (it != guests.end()) {
-        return it->second.privateSource;
+void VdoGuestSourceManager::forEachInstance(
+    const std::function<void(const std::string& streamId, obs_source_t* browser)>& visit) const {
+    if (!visit) {
+        return;
     }
-    return nullptr;
+    std::lock_guard<std::mutex> lock(mutex);
+    for (const auto* instance : instances) {
+        if (instance) {
+            visit(instance->streamId, instance->browser);
+        }
+    }
 }

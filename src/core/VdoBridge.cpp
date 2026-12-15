@@ -18,42 +18,90 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
 
 #include "core/VdoBridge.hpp"
 #include "core/RoomStateManager.hpp"
+#include "core/VdoUrlBuilder.hpp"
+#include "core/WinHttpGet.hpp"
 
 #include <obs-module.h>
 #include <obs-frontend-api.h>
-#include <util/dstr.h>
+
+#include <QTimer>
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <random>
-#include <chrono>
-#include <sstream>
+#include <set>
+#include <string>
+#include <thread>
 
-// JavaScript code to inject for postMessage listener
-static const char* INJECTED_JS = R"(
-(function() {
-    const iframe = document.querySelector('iframe');
-    if (!iframe) return;
+namespace {
 
-    window.addEventListener('message', function(e) {
-        if (e.source !== iframe.contentWindow) return;
-        if (e.origin !== new URL(iframe.src).origin) return;
-        window.obsstudio.emitEvent('vdoninja-iframe-event', e.data);
+/// VDO.Ninja remote API server. The page connects to the same server through
+/// its own websocket when the URL carries &api=<key>.
+constexpr const char* kApiServer = "https://api.vdo.ninja";
+
+/// Poll interval for getDetails, in milliseconds.
+constexpr int kPollIntervalMs = 2500;
+
+/// Shorten a response body for logging.
+std::string shortBody(std::string text) {
+    if (text.size() > 200) {
+        text.resize(200);
+    }
+    return text;
+}
+
+/// Read a JSON string member, or return fallback.
+std::string jsonString(const nlohmann::json& object, const char* key, const char* fallback) {
+    auto it = object.find(key);
+    if (it == object.end() || !it->is_string()) {
+        return fallback;
+    }
+    return it->get<std::string>();
+}
+
+/// Read a JSON bool member, or return false.
+bool jsonBool(const nlohmann::json& object, const char* key) {
+    auto it = object.find(key);
+    if (it == object.end() || !it->is_boolean()) {
+        return false;
+    }
+    return it->get<bool>();
+}
+
+/// Read a JSON number member as int, or return 0.
+int jsonInt(const nlohmann::json& object, const char* key) {
+    auto it = object.find(key);
+    if (it == object.end() || !it->is_number()) {
+        return 0;
+    }
+    return it->get<int>();
+}
+
+} // namespace
+
+VdoBridge::VdoBridge(RoomStateManager* roomState, QObject* parent)
+    : QObject(parent)
+    , roomState_(roomState)
+    , http_(std::make_shared<HttpState>())
+    , pollTimer_(new QTimer(this)) {
+    http_->roomState = roomState;
+    pollTimer_->setInterval(kPollIntervalMs);
+    connect(pollTimer_, &QTimer::timeout, this, [this]() {
+        pollDetails();
+        pollStats();
     });
-
-    iframe.addEventListener('load', function() {
-        window.obsstudio.emitEvent('vdoninja-iframe-ready', {});
-    });
-})();
-)";
-
-VdoBridge::VdoBridge(RoomStateManager* roomState)
-    : roomState_(roomState)
-    , directorSource_(nullptr) {
 }
 
 VdoBridge::~VdoBridge() {
     stopDirector();
+
+    // Stop the HTTP workers before this object and the room state go away.
+    {
+        std::lock_guard<std::mutex> lock(http_->lock);
+        http_->alive = false;
+        http_->roomState = nullptr;
+    }
 }
 
 std::string VdoBridge::generateApiKey() {
@@ -71,23 +119,15 @@ std::string VdoBridge::generateApiKey() {
 }
 
 std::string VdoBridge::buildDirectorUrl(const DirectorConfig& config, const std::string& apiKey) const {
-    std::ostringstream url;
-
     std::string host = config.customHostUrl.empty() ? "https://vdo.ninja" : config.customHostUrl;
-    // Ensure no trailing slash
-    if (!host.empty() && host.back() == '/') {
-        host.pop_back();
+    return vdoUrl::buildDirectorUrl(host, config.roomName, config.password, apiKey);
+}
+
+std::string VdoBridge::apiBaseUrl() const {
+    if (bridgeApiKey_.empty()) {
+        return {};
     }
-
-    url << host << "/?director=" << config.roomName;
-
-    if (!config.password.empty()) {
-        url << "&password=" << config.password;
-    }
-
-    url << "&cleanoutput&api=" << apiKey;
-
-    return url.str();
+    return std::string(kApiServer) + "/" + bridgeApiKey_;
 }
 
 bool VdoBridge::startDirector(const DirectorConfig& config) {
@@ -103,23 +143,17 @@ bool VdoBridge::startDirector(const DirectorConfig& config) {
 
     currentConfig_ = config;
     bridgeApiKey_ = generateApiKey();
+    {
+        std::lock_guard<std::mutex> lock(http_->lock);
+        http_->alive = true;
+        http_->roomState = roomState_;
+        http_->warnedAboutTimeout = false;
+    }
+    http_->detailsInFlight = false;
+    http_->statsInFlight = false;
 
     std::string directorUrl = buildDirectorUrl(config, bridgeApiKey_);
-
-    // Mask password in logs
-    std::string logUrl = directorUrl;
-    size_t passPos = logUrl.find("password=");
-    if (passPos != std::string::npos) {
-        size_t endPos = logUrl.find('&', passPos);
-        if (endPos != std::string::npos) {
-            logUrl.replace(passPos + 9, endPos - passPos - 9, "***");
-        }
-    }
-    // Mask API key in logs
-    size_t apiPos = logUrl.find("api=");
-    if (apiPos != std::string::npos) {
-        logUrl.replace(apiPos + 4, 32, "***");
-    }
+    std::string logUrl = vdoUrl::maskUrlForLog(directorUrl);
 
     blog(LOG_INFO, "[VdoBridge] Starting Director bridge for room: %s", config.roomName.c_str());
     blog(LOG_DEBUG, "[VdoBridge] Director URL: %s", logUrl.c_str());
@@ -132,40 +166,42 @@ bool VdoBridge::startDirector(const DirectorConfig& config) {
     obs_data_set_bool(settings, "reroute_audio", false);
     obs_data_set_bool(settings, "shutdown", false);
     obs_data_set_bool(settings, "restart_when_active", true);
+    // Hide the Director page: the dock is the visible UI.
     obs_data_set_string(settings, "css", "body { display: none; }");
-    obs_data_set_int(settings, "control_level", 0); // NONE - no OBS API access from CEF
 
-    // Create private browser_source
     directorSource_ = obs_source_create_private("browser_source", "vdoninja_director_bridge", settings);
     obs_data_release(settings);
-
     if (!directorSource_) {
-        blog(LOG_ERROR, "[VdoBridge] Failed to create private browser_source (browser_source type not found or obs-browser not loaded)");
+        blog(LOG_ERROR, "[VdoBridge] Failed to create private browser_source "
+                        "(browser_source type not found or obs-browser not loaded)");
+        bridgeApiKey_.clear();
         return false;
     }
 
-    blog(LOG_INFO, "[VdoBridge] Private browser_source created successfully");
-
-    // Inject postMessage listener
-    injectPostMessageListener();
-
+    blog(LOG_INFO, "[VdoBridge] Private browser_source created; API polling starts in %d ms",
+         kPollIntervalMs);
+    pollTimer_->start();
     return true;
 }
 
 void VdoBridge::stopDirector() {
+    pollTimer_->stop();
+    http_->detailsInFlight = false;
+    http_->statsInFlight = false;
+
     if (!directorSource_) {
+        bridgeApiKey_.clear();
         return;
     }
 
     blog(LOG_INFO, "[VdoBridge] Stopping Director bridge");
 
-    // Set shutdown flag to gracefully stop the browser source
+    // Set shutdown flag to stop the browser page cleanly.
     obs_data_t* settings = obs_data_create();
     obs_data_set_bool(settings, "shutdown", true);
     obs_source_update(directorSource_, settings);
     obs_data_release(settings);
 
-    // Release the source
     obs_source_release(directorSource_);
     directorSource_ = nullptr;
     bridgeApiKey_.clear();
@@ -177,65 +213,38 @@ bool VdoBridge::isDirectorActive() const {
     return directorSource_ != nullptr;
 }
 
-void VdoBridge::injectPostMessageListener() {
-    if (!directorSource_) {
-        blog(LOG_WARNING, "[VdoBridge] Cannot inject JS: directorSource_ is null");
+void VdoBridge::sendApiCommand(const std::string& action,
+                               const std::string& target,
+                               const std::string& value) {
+    const std::string base = apiBaseUrl();
+    if (base.empty()) {
+        blog(LOG_WARNING, "[VdoBridge] Cannot send '%s': Director bridge not active", action.c_str());
         return;
     }
 
-    proc_handler_t* ph = obs_source_get_proc_handler(directorSource_);
-    if (!ph) {
-        blog(LOG_ERROR, "[VdoBridge] Failed to get proc_handler from browser_source");
-        return;
-    }
+    const std::string url = base + "/" + vdoUrl::encodeQueryValue(action) + "/" +
+                            vdoUrl::encodeQueryValue(target) + "/" +
+                            vdoUrl::encodeQueryValue(value);
 
-    calldata_t params;
-    calldata_init(&params);
-    calldata_set_string(&params, "script", INJECTED_JS);
+    // The call blocks, so it runs on its own thread.
+    std::thread([url, action]() {
+        std::string body;
+        std::string error;
+        if (!vdoHttp::httpGet(url, body, error)) {
+            blog(LOG_WARNING, "[VdoBridge] '%s' request failed: %s", action.c_str(), error.c_str());
+            return;
+        }
 
-    bool success = proc_handler_call(ph, "execute_js", &params);
-    calldata_free(&params);
+        const std::string text = shortBody(body);
+        if (text == "timeout" || text == "failed") {
+            blog(LOG_WARNING, "[VdoBridge] VDO.Ninja did not answer '%s' (%s). "
+                              "Check that the room is open and the page is connected.",
+                 action.c_str(), text.c_str());
+            return;
+        }
 
-    if (success) {
-        blog(LOG_DEBUG, "[VdoBridge] PostMessage listener injected successfully");
-    } else {
-        blog(LOG_WARNING, "[VdoBridge] Failed to inject postMessage listener (execute_js may not be ready yet)");
-    }
-}
-
-void VdoBridge::sendCommandToIframe(const nlohmann::json& command) {
-    if (!directorSource_) {
-        blog(LOG_WARNING, "[VdoBridge] Cannot send command: Director bridge not active");
-        return;
-    }
-
-    proc_handler_t* ph = obs_source_get_proc_handler(directorSource_);
-    if (!ph) {
-        blog(LOG_ERROR, "[VdoBridge] Failed to get proc_handler for execute_js");
-        return;
-    }
-
-    // Build the JavaScript to send postMessage to iframe
-    std::string js = "try { ";
-    js += "var iframe = document.querySelector('iframe'); ";
-    js += "if (iframe && iframe.contentWindow) { ";
-    js += "iframe.contentWindow.postMessage(";
-    js += command.dump();
-    js += ", 'https://vdo.ninja'); ";
-    js += "} } catch(e) { console.error('postMessage failed:', e); }";
-
-    calldata_t params;
-    calldata_init(&params);
-    calldata_set_string(&params, "script", js.c_str());
-
-    bool success = proc_handler_call(ph, "execute_js", &params);
-    calldata_free(&params);
-
-    if (!success) {
-        blog(LOG_WARNING, "[VdoBridge] execute_js call failed for outbound command");
-    } else {
-        blog(LOG_DEBUG, "[VdoBridge] Outbound command sent: %s", command.dump().c_str());
-    }
+        blog(LOG_DEBUG, "[VdoBridge] '%s' answered: %s", action.c_str(), text.c_str());
+    }).detach();
 }
 
 void VdoBridge::sendMicCommand(const std::string& target, const std::string& value) {
@@ -243,13 +252,12 @@ void VdoBridge::sendMicCommand(const std::string& target, const std::string& val
         blog(LOG_WARNING, "[VdoBridge] sendMicCommand: empty target");
         return;
     }
+    if (value != "true" && value != "false" && value != "toggle") {
+        blog(LOG_WARNING, "[VdoBridge] sendMicCommand: invalid value '%s'", value.c_str());
+        return;
+    }
 
-    nlohmann::json cmd;
-    cmd["action"] = "mic";
-    cmd["target"] = target;
-    cmd["value"] = value;
-
-    sendCommandToIframe(cmd);
+    sendApiCommand("mic", target, value);
     blog(LOG_DEBUG, "[VdoBridge] sendMicCommand: target=%s, value=%s", target.c_str(), value.c_str());
 }
 
@@ -259,12 +267,8 @@ void VdoBridge::sendCameraCommand(const std::string& target, bool blind) {
         return;
     }
 
-    nlohmann::json cmd;
-    cmd["action"] = "camera";
-    cmd["target"] = target;
-    cmd["value"] = blind;
-
-    sendCommandToIframe(cmd);
+    // API action "video" mutes the guest camera. Value true = camera off.
+    sendApiCommand("video", target, blind ? "true" : "false");
     blog(LOG_DEBUG, "[VdoBridge] sendCameraCommand: target=%s, blind=%d", target.c_str(), blind);
 }
 
@@ -274,162 +278,228 @@ void VdoBridge::sendHangupCommand(const std::string& target) {
         return;
     }
 
-    nlohmann::json cmd;
-    cmd["action"] = "hangup";
-    cmd["target"] = target;
-
-    sendCommandToIframe(cmd);
+    sendApiCommand("hangup", target, "null");
     blog(LOG_DEBUG, "[VdoBridge] sendHangupCommand: target=%s", target.c_str());
 }
 
 void VdoBridge::sendBitrateCommand(const std::string& target, int bitrateKbps) {
-    if (target.empty()) {
-        blog(LOG_WARNING, "[VdoBridge] sendBitrateCommand: empty target");
-        return;
-    }
-
-    if (bitrateKbps <= 0) {
+    if (bitrateKbps < 0) {
         blog(LOG_WARNING, "[VdoBridge] sendBitrateCommand: invalid bitrate %d", bitrateKbps);
         return;
     }
 
-    nlohmann::json cmd;
-    cmd["action"] = "bitrate";
-    cmd["target"] = target;
-    cmd["value"] = bitrateKbps;
+    // The VDO.Ninja API applies "bitrate" to every incoming stream. It has no
+    // per-guest bitrate command, so refuse a per-guest target instead of
+    // silently changing the whole room.
+    if (!target.empty() && target != "*") {
+        blog(LOG_WARNING, "[VdoBridge] Per-guest bitrate is not supported by the VDO.Ninja API. "
+                          "Ignored target '%s' (%d kbps).",
+             target.c_str(), bitrateKbps);
+        return;
+    }
 
-    sendCommandToIframe(cmd);
-    blog(LOG_DEBUG, "[VdoBridge] sendBitrateCommand: target=%s, bitrate=%d", target.c_str(), bitrateKbps);
+    if (bitrateKbps == 0) {
+        // The API reads value true as "unlock and reset the bitrate".
+        sendApiCommand("bitrate", "null", "true");
+        blog(LOG_DEBUG, "[VdoBridge] sendBitrateCommand: room-wide bitrate reset");
+        return;
+    }
+
+    sendApiCommand("bitrate", "null", std::to_string(bitrateKbps));
+    blog(LOG_DEBUG, "[VdoBridge] sendBitrateCommand: room-wide bitrate=%d", bitrateKbps);
 }
 
 void VdoBridge::sendSceneStateCommand(bool visibility) {
-    nlohmann::json cmd;
-    cmd["sceneState"] = nlohmann::json::object();
-    cmd["sceneState"]["visibility"] = visibility;
-
-    sendCommandToIframe(cmd);
-    blog(LOG_DEBUG, "[VdoBridge] sendSceneStateCommand: visibility=%d", visibility);
+    // The remote API has no tally command. Tally is sent to guests through
+    // "sceneState" over the iframe API only, which this bridge does not use.
+    blog(LOG_DEBUG, "[VdoBridge] sendSceneStateCommand: not available through the remote API "
+                    "(visibility=%d)", visibility);
 }
 
-void VdoBridge::onIframeReady() {
-    blog(LOG_INFO, "[VdoBridge] Director iframe ready - bridge fully initialized");
-
-    // Request guest list to sync initial state
-    nlohmann::json cmd;
-    cmd["action"] = "getGuestList";
-    sendCommandToIframe(cmd);
-}
-
-void VdoBridge::onIframeEvent(const nlohmann::json& eventData) {
-    try {
-        blog(LOG_DEBUG, "[VdoBridge] Received iframe event: %s", eventData.dump().c_str());
-        parseAndDispatchEvent(eventData);
-    } catch (const std::exception& e) {
-        blog(LOG_ERROR, "[VdoBridge] Exception parsing iframe event: %s", e.what());
-    }
-}
-
-void VdoBridge::parseAndDispatchEvent(const nlohmann::json& eventData) {
-    if (!eventData.is_object()) {
-        blog(LOG_WARNING, "[VdoBridge] Received non-object event data, ignoring");
+void VdoBridge::pollDetails() {
+    if (!directorSource_ || http_->detailsInFlight.exchange(true)) {
         return;
     }
 
-    // VDO.Ninja uses both "action" and "type" fields for event identification
-    std::string action;
-    if (eventData.contains("action") && eventData["action"].is_string()) {
-        action = eventData["action"].get<std::string>();
-    } else if (eventData.contains("type") && eventData["type"].is_string()) {
-        action = eventData["type"].get<std::string>();
-    } else {
-        blog(LOG_DEBUG, "[VdoBridge] Unhandled iframe event (no action/type): %s", eventData.dump().c_str());
+    const std::string base = apiBaseUrl();
+    if (base.empty()) {
+        http_->detailsInFlight = false;
         return;
     }
 
-    try {
-        if (action == "guest-connected") {
-            // { streamId: "abc123", label: "Guest 01", uuid: "push-id-stable" }
-            std::string streamId = eventData.value("streamId", "");
-            std::string label = eventData.value("label", "");
-            if (!streamId.empty()) {
-                blog(LOG_INFO, "[VdoBridge] Guest joined: streamId=%s, label=%s", streamId.c_str(), label.c_str());
-                if (roomState_) {
-                    roomState_->onGuestJoined(streamId, label);
-                }
-            }
+    const std::string url = base + "/getDetails";
 
-        } else if (action == "director-connected") {
-            // {}
-            blog(LOG_INFO, "[VdoBridge] Director connected");
+    // WinHTTP blocks, so the request runs on its own short-lived thread. The
+    // thread only uses the shared state, and stops before this QObject frees.
+    auto http = http_;
+    std::thread([this, http, url]() {
+        std::string body;
+        std::string error;
 
-        } else if (action == "joining-room") {
-            // { roomId: "MYROOM" }
-            std::string roomId = eventData.value("roomId", "");
-            blog(LOG_INFO, "[VdoBridge] Joining room: %s", roomId.c_str());
-
-        } else if (action == "iframe-loaded" || action == "iframe-ready") {
-            // {}
-            blog(LOG_INFO, "[VdoBridge] Iframe loaded");
-            onIframeReady();
-
-        } else if (action == "remote-mute-state") {
-            // { value: true, uuid: "stream-id" }
-            bool value = eventData.value("value", false);
-            std::string uuid = eventData.value("uuid", "");
-            if (!uuid.empty() && roomState_) {
-                blog(LOG_DEBUG, "[VdoBridge] Remote mute state: uuid=%s, muted=%d", uuid.c_str(), value);
-                roomState_->onGuestMuteChanged(uuid, value);
-            }
-
-        } else if (action == "remote-video-mute-state") {
-            // { value: false, uuid: "stream-id" }
-            bool value = eventData.value("value", false);
-            std::string uuid = eventData.value("uuid", "");
-            if (!uuid.empty() && roomState_) {
-                blog(LOG_DEBUG, "[VdoBridge] Remote video mute state: uuid=%s, blinded=%d", uuid.c_str(), value);
-                roomState_->onGuestVideoMuteChanged(uuid, value);
-            }
-
-        } else if (action == "remoteStats" || action == "stats") {
-            // { uuid: "...", bitrate: 2500, packetLoss: 0.1, resolution: "1920x1080" }
-            std::string uuid = eventData.value("uuid", "");
-            int bitrate = eventData.value("bitrate", 0);
-            float packetLoss = eventData.value("packetLoss", 0.0f);
-            std::string resolution = eventData.value("resolution", "");
-            if (!uuid.empty() && roomState_) {
-                blog(LOG_DEBUG, "[VdoBridge] Remote stats: uuid=%s, bitrate=%d, packetLoss=%.1f, resolution=%s",
-                              uuid.c_str(), bitrate, packetLoss, resolution.c_str());
-                roomState_->onGuestStatsUpdated(uuid, bitrate, packetLoss, resolution);
-            }
-
-        } else if (action == "guestList") {
-            // Array of guests: [{ streamId, label, uuid, ... }, ...]
-            if (eventData.is_array() && roomState_) {
-                for (const auto& guest : eventData) {
-                    std::string streamId = guest.value("streamId", "");
-                    std::string label = guest.value("label", "");
-                    if (!streamId.empty()) {
-                        roomState_->onGuestJoined(streamId, label);
-                    }
-                }
-                blog(LOG_INFO, "[VdoBridge] Received guest list with %zu guests", eventData.size());
-            }
-
-        } else if (action == "guest-left" || action == "guest-disconnected") {
-            // { streamId: "abc123" } or { uuid: "..." }
-            std::string streamId = eventData.value("streamId", "");
-            if (streamId.empty()) {
-                streamId = eventData.value("uuid", "");
-            }
-            if (!streamId.empty() && roomState_) {
-                blog(LOG_INFO, "[VdoBridge] Guest left: %s", streamId.c_str());
-                roomState_->onGuestLeft(streamId);
-            }
-
-        } else {
-            blog(LOG_DEBUG, "[VdoBridge] Unhandled iframe event action: %s", action.c_str());
+        if (!vdoHttp::httpGet(url, body, error)) {
+            blog(LOG_DEBUG, "[VdoBridge] getDetails failed: %s", error.c_str());
+            http->detailsInFlight = false;
+            return;
         }
-    } catch (const std::exception& e) {
-        blog(LOG_ERROR, "[VdoBridge] Exception in parseAndDispatchEvent for action '%s': %s", action.c_str(), e.what());
+
+        nlohmann::json details = nlohmann::json::parse(body, nullptr, false);
+        if (details.is_discarded() || !details.is_object() || details.empty()) {
+            // "timeout" / "failed" / not JSON: the page is not connected yet.
+            // Keep the current guest list untouched.
+            std::lock_guard<std::mutex> lock(http->lock);
+            if (http->alive && !http->warnedAboutTimeout) {
+                http->warnedAboutTimeout = true;
+                blog(LOG_WARNING, "[VdoBridge] getDetails returned no state yet: %s",
+                     shortBody(body).c_str());
+            }
+            http->detailsInFlight = false;
+            return;
+        }
+
+        {
+            std::lock_guard<std::mutex> lock(http->lock);
+            if (http->alive) {
+                http->warnedAboutTimeout = false;
+                applyDetails(details);
+            }
+        }
+        http->detailsInFlight = false;
+    }).detach();
+}
+
+void VdoBridge::applyDetails(const nlohmann::json& details) {
+    if (!roomState_) {
+        return;
+    }
+
+    std::set<std::string> seen;
+    bool sawSelf = false;
+
+    for (auto it = details.begin(); it != details.end(); ++it) {
+        if (!it.value().is_object()) {
+            continue;
+        }
+        const nlohmann::json& guest = it.value();
+
+        // The director's own feed is listed with localStream = true.
+        if (jsonBool(guest, "localStream")) {
+            sawSelf = true;
+            continue;
+        }
+
+        const std::string streamId = jsonString(guest, "streamID", "");
+        if (streamId.empty()) {
+            continue;
+        }
+
+        std::string label = jsonString(guest, "label", "");
+        if (label.empty()) {
+            label = "Guest";
+        }
+
+        seen.insert(streamId);
+        roomState_->onGuestJoined(streamId, label);
+
+        const bool muted = jsonBool(guest, "muted");
+        const bool videoMuted = jsonBool(guest, "videoMuted");
+
+        auto current = roomState_->getGuest(streamId);
+        if (current && current->isMuted != muted) {
+            roomState_->onGuestMuteChanged(streamId, muted);
+        }
+        if (current && current->isBlinded != videoMuted) {
+            roomState_->onGuestVideoMuteChanged(streamId, videoMuted);
+        }
+    }
+
+    // Only remove guests when the page sent a full answer. A partial or empty
+    // answer must not wipe the list.
+    if (sawSelf) {
+        const auto guests = roomState_->getAllGuests();
+        for (const auto& entry : guests) {
+            if (seen.find(entry.first) == seen.end()) {
+                roomState_->onGuestLeft(entry.first);
+            }
+        }
+    }
+}
+
+void VdoBridge::pollStats() {
+    if (!directorSource_ || http_->statsInFlight.exchange(true)) {
+        return;
+    }
+
+    const std::string base = apiBaseUrl();
+    if (base.empty()) {
+        http_->statsInFlight = false;
+        return;
+    }
+
+    // No target and no value: the page answers getQuickStats() for all guests.
+    const std::string url = base + "/getStats";
+
+    auto http = http_;
+    std::thread([this, http, url]() {
+        std::string body;
+        std::string error;
+
+        if (!vdoHttp::httpGet(url, body, error)) {
+            blog(LOG_DEBUG, "[VdoBridge] getStats failed: %s", error.c_str());
+            http->statsInFlight = false;
+            return;
+        }
+
+        nlohmann::json stats = nlohmann::json::parse(body, nullptr, false);
+        auto inbound = stats.is_object() ? stats.find("inbound") : stats.end();
+        if (stats.is_discarded() || inbound == stats.end() || !inbound->is_object()) {
+            // "timeout" / "failed": the page is not connected yet.
+            http->statsInFlight = false;
+            return;
+        }
+
+        {
+            std::lock_guard<std::mutex> lock(http->lock);
+            if (http->alive) {
+                applyStats(*inbound);
+            }
+        }
+        http->statsInFlight = false;
+    }).detach();
+}
+
+void VdoBridge::applyStats(const nlohmann::json& inbound) {
+    if (!roomState_) {
+        return;
+    }
+
+    for (auto it = inbound.begin(); it != inbound.end(); ++it) {
+        if (!it.value().is_object()) {
+            continue;
+        }
+
+        const std::string streamId = it.key();
+        if (streamId.empty()) {
+            continue;
+        }
+
+        const nlohmann::json& stats = it.value();
+        const int bitrateKbps = jsonInt(stats, "videoBitrate_kbps") +
+                                jsonInt(stats, "audioBitrate_kbps");
+        const std::string resolution = jsonString(stats, "resolution", "");
+
+        // Packet loss is stored per track id. Report the worst track.
+        float lossPct = 0.0f;
+        for (auto track = stats.begin(); track != stats.end(); ++track) {
+            if (!track.value().is_object()) {
+                continue;
+            }
+            auto loss = track.value().find("packetLoss_in_percentage");
+            if (loss != track.value().end() && loss->is_number()) {
+                lossPct = std::max(lossPct, loss->get<float>());
+            }
+        }
+
+        // Unknown stream IDs are ignored inside RoomStateManager.
+        roomState_->onGuestStatsUpdated(streamId, bitrateKbps, lossPct, resolution);
     }
 }

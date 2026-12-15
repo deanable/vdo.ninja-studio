@@ -20,11 +20,17 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
 
 #include <obs-module.h>
 #include <obs-frontend-api.h>
-#include <string>
+
+#include <QObject>
+#include <QString>
+
+#include <atomic>
 #include <memory>
+#include <mutex>
+#include <string>
 #include <nlohmann/json.hpp>
 
-/// Forward declaration
+class QTimer;
 class RoomStateManager;
 
 /// @brief Configuration for the VDO.Ninja Director bridge
@@ -39,27 +45,33 @@ struct DirectorConfig {
         : roomName(room), password(pass), customHostUrl("https://vdo.ninja"), defaultBitrateKbps(4000) {}
 };
 
-/// @brief CEF bridge for VDO.Ninja Director page communication
-/// Creates a private browser_source to load the Director page and communicates
-/// via postMessage through obs-browser's execute_js proc handler.
-class VdoBridge {
+/// @brief Bridge to the VDO.Ninja Director page.
+///
+/// The Director page runs in a private browser_source. Control uses the
+/// documented VDO.Ninja remote API (https://api.vdo.ninja), not injected
+/// JavaScript:
+///   - outbound: GET https://api.vdo.ninja/<apiKey>/<action>/<target>/<value>
+///   - inbound:  poll GET https://api.vdo.ninja/<apiKey>/getDetails every 2.5 s
+///   - inbound:  poll GET https://api.vdo.ninja/<apiKey>/getStats every 2.5 s
+///
+/// The page connects to the same API server over its own websocket when the
+/// URL carries &api=<key>, so a top-level page works without an iframe.
+class VdoBridge : public QObject {
+    Q_OBJECT
+
 public:
-    /// @brief Constructor
     /// @param roomState Non-owning pointer to RoomStateManager for state mutations
-    explicit VdoBridge(RoomStateManager* roomState);
+    /// @param parent Optional QObject parent
+    explicit VdoBridge(RoomStateManager* roomState, QObject* parent = nullptr);
 
-    /// @brief Destructor - ensures Director bridge is stopped
-    ~VdoBridge();
+    ~VdoBridge() override;
 
-    // Non-copyable, non-movable
     VdoBridge(const VdoBridge&) = delete;
     VdoBridge& operator=(const VdoBridge&) = delete;
     VdoBridge(VdoBridge&&) = delete;
     VdoBridge& operator=(VdoBridge&&) = delete;
 
     /// @brief Start the Director bridge with given configuration
-    /// Creates private browser_source, loads Director URL, injects postMessage listener
-    /// @param config Director configuration (room name, password, etc.)
     /// @return true on success, false on failure (e.g. browser_source type not found)
     bool startDirector(const DirectorConfig& config);
 
@@ -67,68 +79,91 @@ public:
     void stopDirector();
 
     /// @brief Check if Director bridge is currently active
-    /// @return true if bridge is running and browser_source exists
     bool isDirectorActive() const;
 
-    // ===== Outbound Commands (sent to iframe via postMessage) =====
+    // ===== Outbound commands (VDO.Ninja remote API) =====
 
-    /// @brief Send microphone mute/unmute/toggle command
-    /// @param target Stream ID or "*" for all
-    /// @param value "toggle", "true" (mute), or "false" (unmute)
+    /// @brief Mute, unmute or toggle a guest microphone
+    /// @param target Guest stream ID
+    /// @param value "true" (mute), "false" (unmute), or "toggle"
     void sendMicCommand(const std::string& target, const std::string& value);
 
-    /// @brief Send camera blind/unblind command
-    /// @param target Stream ID or "*" for all
-    /// @param blind true = blind (video off), false = unblind (video on)
+    /// @brief Turn a guest camera off or on ("blind")
+    /// @param target Guest stream ID
+    /// @param blind true = camera off, false = camera on
     void sendCameraCommand(const std::string& target, bool blind);
 
-    /// @brief Send hangup/kick command
-    /// @param target Stream ID to kick
+    /// @brief Hang up (kick) a guest
+    /// @param target Guest stream ID
     void sendHangupCommand(const std::string& target);
 
-    /// @brief Send bitrate limit command
-    /// @param target Stream ID or "*" for all
-    /// @param bitrateKbps Bitrate limit in kbps
+    /// @brief Limit the incoming bitrate of the whole room
+    /// @note The VDO.Ninja API has no per-guest bitrate command. A per-guest
+    ///       target is rejected with a log message instead of changing every
+    ///       stream by accident.
+    /// @param target Stream ID or "*"; only "*" and empty are accepted
+    /// @param bitrateKbps Bitrate limit in kbps; 0 removes the limit
     void sendBitrateCommand(const std::string& target, int bitrateKbps);
 
-    /// @brief Send scene state / tally command
-    /// @param visibility true = live (red tally), false = preview (green tally)
+    /// @brief Send the room-wide tally/visibility state
+    /// @param visibility true = live
+    /// @note VDO.Ninja delivers tally through the per-guest "sceneState" message,
+    ///       which the remote API does not expose. Kept for API compatibility;
+    ///       currently logs that the action is not available.
     void sendSceneStateCommand(bool visibility);
 
-    // ===== Inbound Event Handlers (called from OBS frontend event callbacks) =====
-
-    /// @brief Handle iframe event from postMessage listener
-    /// @param eventData Parsed JSON event data from Director iframe
-    void onIframeEvent(const nlohmann::json& eventData);
-
-    /// @brief Called when iframe reports ready (vdoninja-iframe-ready event)
-    void onIframeReady();
-
 private:
-    RoomStateManager* roomState_;           ///< Non-owning pointer to room state manager
-    obs_source_t* directorSource_ = nullptr; ///< Private browser_source for Director page
-    std::string bridgeApiKey_;               ///< Unique API key for this bridge session
-    DirectorConfig currentConfig_;           ///< Current Director configuration
+    /// State shared with the HTTP worker threads.
+    ///
+    /// Qt in OBS has no TLS backend, so requests run on short-lived worker
+    /// threads through WinHTTP (src/core/WinHttpGet.hpp). Those threads must
+    /// never touch this QObject: they only read this shared state under the
+    /// lock, and stop as soon as `alive` turns false.
+    struct HttpState {
+        std::mutex lock;                       ///< Guards roomState, alive and warnedAboutTimeout
+        RoomStateManager* roomState = nullptr;  ///< Non-owning; valid while alive
+        bool alive = true;                     ///< False once the bridge is destroyed
+        bool warnedAboutTimeout = false;       ///< Log "page not connected" only once
+        std::atomic<bool> detailsInFlight{false}; ///< A getDetails request is open
+        std::atomic<bool> statsInFlight{false};   ///< A getStats request is open
+    };
 
-    /// @brief Build Director URL with room name, password, cleanoutput, and API key
-    /// @param config Director configuration
-    /// @param apiKey Unique bridge API key
-    /// @return Complete Director URL
+    RoomStateManager* roomState_ = nullptr;   ///< Non-owning pointer to room state manager
+    obs_source_t* directorSource_ = nullptr;  ///< Private browser_source for Director page
+    std::string bridgeApiKey_;                ///< Unique API key for this bridge session
+    DirectorConfig currentConfig_;            ///< Current Director configuration
+    std::shared_ptr<HttpState> http_;         ///< Shared state for the HTTP workers
+
+    QTimer* pollTimer_ = nullptr;             ///< Timer for getDetails/getStats polling
+
+    /// @brief Build Director URL with room name, password and API key
     std::string buildDirectorUrl(const DirectorConfig& config, const std::string& apiKey) const;
 
     /// @brief Generate 32-character random hex API key
-    /// @return Random hex string
     std::string generateApiKey();
 
-    /// @brief Inject postMessage listener JavaScript into browser_source
-    /// Uses proc_handler_call with "execute_js" to inject the listener
-    void injectPostMessageListener();
+    /// @brief Base URL of the remote API for this session, e.g.
+    ///        "https://api.vdo.ninja/<apiKey>" (empty when stopped)
+    std::string apiBaseUrl() const;
 
-    /// @brief Send command JSON to iframe via execute_js
-    /// @param command JSON command object
-    void sendCommandToIframe(const nlohmann::json& command);
+    /// @brief Send one command to the remote API
+    /// @param action API action name, e.g. "mic"
+    /// @param target Guest stream ID, or "null" for the local director
+    /// @param value Command value, or "null" when the action takes none
+    void sendApiCommand(const std::string& action,
+                        const std::string& target,
+                        const std::string& value);
 
-    /// @brief Parse and dispatch iframe event to RoomStateManager
-    /// @param eventData Parsed JSON event from iframe
-    void parseAndDispatchEvent(const nlohmann::json& eventData);
+    /// @brief Request getDetails and apply the result to RoomStateManager
+    void pollDetails();
+
+    /// @brief Apply one getDetails JSON object to RoomStateManager
+    void applyDetails(const nlohmann::json& details);
+
+    /// @brief Request getStats and apply the result to RoomStateManager
+    void pollStats();
+
+    /// @brief Apply the "inbound" part of a getStats answer to RoomStateManager
+    /// @param inbound Object keyed by stream ID, each with resolution and bitrate
+    void applyStats(const nlohmann::json& inbound);
 };
