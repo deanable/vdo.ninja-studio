@@ -22,6 +22,8 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
 
 #include <obs-module.h>
 
+#include <QSettings>
+
 #include <algorithm>
 #include <new>
 
@@ -91,7 +93,10 @@ VdoGuestSourceInstance* VdoGuestSourceManager::createInstance(obs_data_t* settin
     }
 
     // Build the solo view URL for this stream using the shared builder.
-    std::string soloUrl = vdoUrl::buildSoloViewUrl("https://vdo.ninja", streamId, label, room, password,
+    // Host comes from the user's server selection (same key DirectorDock writes).
+    QSettings appSettings("VDO.Ninja", "Studio");
+    QString serverUrl = appSettings.value("serverUrl", "https://vdo.ninja").toString();
+    std::string soloUrl = vdoUrl::buildSoloViewUrl(serverUrl.toStdString(), streamId, label, room, password,
                                                   bitrateKbps, codec);
 
     // Create the private browser_source that shows the guest view.
