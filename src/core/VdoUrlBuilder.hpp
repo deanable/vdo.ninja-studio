@@ -114,7 +114,11 @@ inline std::string buildGuestInviteUrl(const std::string& hostUrl,
 }
 
 /// Build a solo (view) URL for a guest stream.
-/// Example: https://vdo.ninja/?view=<streamId>&room=<room>&solo&label=<label>&cleanoutput&bitrate=<kbps>&codec=<codec>
+/// VDO.Ninja solo-view links always tag the stream id with a literal `:s`
+/// suffix (e.g. `view=<id>:s`); the web app strips it before matching the
+/// active stream. Appending it here (after percent-encoding, so the colon
+/// survives intact) keeps the URL in the same form the web app generates.
+/// Example: https://vdo.ninja/?view=<streamId>:s&room=<room>&solo&label=<label>&cleanoutput&bitrate=<kbps>&codec=<codec>
 inline std::string buildSoloViewUrl(const std::string& hostUrl,
                                     const std::string& streamId,
                                     const std::string& label,
@@ -122,7 +126,7 @@ inline std::string buildSoloViewUrl(const std::string& hostUrl,
                                     const std::string& password,
                                     int bitrateKbps,
                                     const std::string& codec) {
-    std::string url = normalizeHostUrl(hostUrl) + "/?view=" + encodeQueryValue(streamId) +
+    std::string url = normalizeHostUrl(hostUrl) + "/?view=" + encodeQueryValue(streamId) + ":s" +
                       "&room=" + encodeQueryValue(sanitizeRoomName(room));
     if (!password.empty()) {
         url += "&password=" + encodeQueryValue(password);
