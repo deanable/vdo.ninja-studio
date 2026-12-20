@@ -71,3 +71,6 @@ docs/ftp auth.txt
 
 # Claude
 .claude/
+
+# Personal development shortcuts
+Start Claude Full Permission.bat
