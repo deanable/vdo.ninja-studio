@@ -33,6 +33,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
 #include <QtWidgets/QComboBox>
 #include <QtWidgets/QSpinBox>
 #include <QtWidgets/QStackedWidget>
+#include <QtWidgets/QCheckBox>
 #include <QtCore/QSettings>
 #include <QtCore/QTimer>
 #include <vector>
@@ -96,11 +97,28 @@ private:
     QSpinBox* roomBitrateSpin;
     QPushButton* bitrateApplyButton;
 
-    // Scene selector for On/Air (VDO scenes 1-8)
+    // Scene selector for output scene membership (VDO scenes 1-8)
     QSpinBox* sceneSelectorSpin;
+    // Auto-add to output checkbox (shown in room bar)
+    QCheckBox* autoAddToOutputCheck_ = nullptr;
+
+    // Layout preview thumbnails (mixer layouts 1-8 and the auto layout)
+    QWidget* layoutBar_ = nullptr;
+    class QButtonGroup* layoutGroup_ = nullptr;
 
     // Guest list table
     QTableWidget* guestTable;
+
+    // Director video preview (one page shows every guest)
+    class DirectorPreview* preview_ = nullptr;
+    QCheckBox* showVideoCheck_ = nullptr;
+    QCheckBox* showTableCheck_ = nullptr;
+    QComboBox* viewCombo_ = nullptr;
+    QStackedWidget* viewStack_ = nullptr;
+    QLabel* guestCountLabel_ = nullptr;
+    class GuestWall* wall_ = nullptr;
+    QWidget* guestPageWidget_ = nullptr;
+    void updatePreview();
 
     // RoomStateManager
     class RoomStateManager* roomStateManager_;

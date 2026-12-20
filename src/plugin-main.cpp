@@ -18,11 +18,11 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
 
 #include <obs-module.h>
 #include <obs-frontend-api.h>
-#include <util/dstr.h>
 
 #include <QtWidgets/QWidget>
 #include <QtWidgets/QLabel>
 #include <QtWidgets/QVBoxLayout>
+#include <QtWidgets/QSpinBox>
 
 #include "core/RoomStateManager.hpp"
 #include "core/VdoBridge.hpp"
@@ -50,139 +50,6 @@ static VdoBridge* g_vdo_bridge = nullptr;
 static RoomStateManager* g_room_state = nullptr;
 
 } // namespace
-
-static const char* vdoninja_guest_source_get_name(void* unused)
-{
-    UNUSED_PARAMETER(unused);
-    return obs_module_text("VdoGuestSource.Name");
-}
-
-static void* vdoninja_guest_source_create(obs_data_t* settings, obs_source_t* source)
-{
-    // The manager extracts the streamId from settings or the source name.
-    // It returns the instance data, which OBS keeps until destroy().
-    return vdo_guest_source_manager.createInstance(settings, source);
-}
-
-static void vdoninja_guest_source_destroy(void* data)
-{
-    vdo_guest_source_manager.destroyInstance(static_cast<VdoGuestSourceInstance*>(data));
-}
-
-static uint32_t vdoninja_guest_source_get_width(void* data)
-{
-    auto* instance = static_cast<VdoGuestSourceInstance*>(data);
-    if (!instance || !instance->videoBrowser) {
-        return 0;
-    }
-    return obs_source_get_width(instance->videoBrowser);
-}
-
-static uint32_t vdoninja_guest_source_get_height(void* data)
-{
-    auto* instance = static_cast<VdoGuestSourceInstance*>(data);
-    if (!instance || !instance->videoBrowser) {
-        return 0;
-    }
-    return obs_source_get_height(instance->videoBrowser);
-}
-
-static void vdoninja_guest_source_video_render(void* data, gs_effect_t* effect)
-{
-    auto* instance = static_cast<VdoGuestSourceInstance*>(data);
-    if (!instance || !instance->videoBrowser) {
-        return;
-    }
-    // Draw the picture of the private browser_source. libobs runs destroy()
-    // after the last render, so the pointer stays valid here.
-    obs_source_video_render(instance->videoBrowser);
-    UNUSED_PARAMETER(effect);
-}
-
-static bool vdoninja_guest_source_audio_render(void* data, uint64_t* ts_out, struct obs_source_audio_mix* audio_output, uint32_t mixers, size_t channels, size_t sample_rate)
-{
-    auto* instance = static_cast<VdoGuestSourceInstance*>(data);
-    if (!instance || !instance->audioBrowser) {
-        return false;
-    }
-    // Forward audio from the audio browser_source
-    obs_source_get_audio_mix(instance->audioBrowser, audio_output);
-    return true;
-}
-
-// Zero-initialized at namespace scope; fields are set in
-// fillGuestSourceInfo() before obs_register_source().
-struct obs_source_info vdoninja_guest_source_info;
-
-static obs_properties_t* vdoninja_guest_source_properties(void* unused)
-{
-    UNUSED_PARAMETER(unused);
-    obs_properties_t* props = obs_properties_create();
-
-    // Video stream selector
-    obs_properties_add_list(props, "videoStreamId",
-        obs_module_text("VdoGuestSource.VideoStream"),
-        OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
-    // Audio stream selector
-    obs_properties_add_list(props, "audioStreamId",
-        obs_module_text("VdoGuestSource.AudioStream"),
-        OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
-
-    // Populate both lists from RoomStateManager
-    auto guests = vdo_guest_source_manager.getAllGuestData();
-    for (const auto& guest : guests) {
-        if (!guest.streamId.empty() && !guest.label.empty()) {
-            obs_property_list_add_string(obs_properties_get(props, "videoStreamId"),
-                guest.label.c_str(), guest.streamId.c_str());
-            obs_property_list_add_string(obs_properties_get(props, "audioStreamId"),
-                guest.label.c_str(), guest.streamId.c_str());
-        }
-    }
-    // Add "None" option for audio
-    obs_property_list_add_string(obs_properties_get(props, "audioStreamId"),
-        obs_module_text("VdoGuestSource.None"), "");
-
-    // Codec and bitrate settings
-    obs_properties_add_list(props, "codec",
-        obs_module_text("VdoGuestSource.Codec"),
-        OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
-    obs_property_list_add_string(obs_properties_get(props, "codec"), "h264", "h264");
-    obs_property_list_add_string(obs_properties_get(props, "codec"), "vp8", "vp8");
-    obs_property_list_add_string(obs_properties_get(props, "codec"), "vp9", "vp9");
-    obs_property_list_add_string(obs_properties_get(props, "codec"), "av1", "av1");
-
-    obs_properties_add_int(props, "bitrate",
-        obs_module_text("VdoGuestSource.Bitrate"),
-        500, 20000, 250);
-
-    return props;
-}
-
-static void vdoninja_guest_source_update(void* data, obs_data_t* settings)
-{
-    // Update the existing instance with new settings.
-    // The manager's updateInstance handles the browser_source lifecycle.
-    auto* instance = static_cast<VdoGuestSourceInstance*>(data);
-    if (instance) {
-        vdo_guest_source_manager.updateInstance(instance, settings);
-    }
-}
-
-static void fillGuestSourceInfo()
-{
-    vdoninja_guest_source_info.id = "vdoninja_guest_source";
-    vdoninja_guest_source_info.type = OBS_SOURCE_TYPE_INPUT;
-    vdoninja_guest_source_info.output_flags = OBS_SOURCE_VIDEO | OBS_SOURCE_AUDIO | OBS_SOURCE_DO_NOT_DUPLICATE;
-    vdoninja_guest_source_info.get_name = vdoninja_guest_source_get_name;
-    vdoninja_guest_source_info.create = vdoninja_guest_source_create;
-    vdoninja_guest_source_info.destroy = vdoninja_guest_source_destroy;
-    vdoninja_guest_source_info.get_width = vdoninja_guest_source_get_width;
-    vdoninja_guest_source_info.get_height = vdoninja_guest_source_get_height;
-    vdoninja_guest_source_info.video_render = vdoninja_guest_source_video_render;
-    vdoninja_guest_source_info.audio_render = vdoninja_guest_source_audio_render;
-    vdoninja_guest_source_info.get_properties = vdoninja_guest_source_properties;
-    vdoninja_guest_source_info.update = vdoninja_guest_source_update;
-}
 
 // Handle scene changed events: refresh guest tally lights based on
 // whether the guest's browser source is showing.
@@ -239,9 +106,6 @@ bool obs_module_load(void)
     // Initialize VdoBridge with RoomStateManager for state mutations
     g_vdo_bridge = new VdoBridge(g_room_state);
 
-    // The manager is a single global instance (defined in VdoGuestSource.cpp).
-    vdo_guest_source_manager.init(g_room_state, g_vdo_bridge);
-
     // Wire DirectorDock to RoomStateManager for state synchronization
     // (queued-connection wiring lives inside setRoomStateManager)
     if (g_director_dock && g_room_state) {
@@ -255,17 +119,17 @@ bool obs_module_load(void)
 
     // Wire DirectorDock signals to VdoBridge outbound commands
     if (g_director_dock && g_vdo_bridge) {
-        // Connect Start Room button to VdoBridge startDirector
+        // A detected guest gets its own source type in the OBS Add Source
+        // menu. The dock emits this on the UI thread, which libobs needs for
+        // source type registration.
         QObject::connect(g_director_dock, &DirectorDock::guestJoined,
             [=](const std::string& streamId, const std::string& label) {
-                UNUSED_PARAMETER(label);
-                // Guest joined - could send initial config if needed
+                vdo_guest_source_manager.registerGuestSourceType(streamId, label);
             });
 
         QObject::connect(g_director_dock, &DirectorDock::guestLeft,
             [=](const std::string& streamId) {
-                // Guest left - cleanup handled by RoomStateManager
-                UNUSED_PARAMETER(streamId);
+                vdo_guest_source_manager.removeGuestSourceData(streamId);
             });
 
         QObject::connect(g_director_dock, &DirectorDock::tallyChanged,
@@ -308,11 +172,11 @@ bool obs_module_load(void)
 
     }
 
-    // Register the guest source type
-    fillGuestSourceInfo();
-    obs_register_source(&vdoninja_guest_source_info);
+    // Register the guest source type. This also sets the manager
+    // dependencies.
+    vdoninja_guest_source_init(g_room_state, g_vdo_bridge);
 
-    // Register the output source type
+    // Register the output source type and the all-guests source type
     vdoninja_output_source_init(g_room_state, g_vdo_bridge);
 
     // Subscribe to OBS scene changed events for automatic tally lights.

@@ -193,6 +193,86 @@ void RoomStateManager::onGuestProgramStateChanged(const std::string& streamId, b
     }
 }
 
+void RoomStateManager::onGuestSlotChanged(const std::string& streamId, int slot) {
+    GuestInfo info;
+    bool shouldNotify = false;
+
+    {
+        std::unique_lock lock(mutex_);
+        auto it = guests_.find(streamId);
+        if (it != guests_.end() && it->second.slot != slot) {
+            it->second.slot = slot;
+            info = it->second;
+            shouldNotify = true;
+        }
+    }
+
+    if (shouldNotify) {
+        invokeGuestStateChanged(streamId, info);
+    }
+}
+
+void RoomStateManager::onGuestFeaturedChanged(const std::string& streamId, bool featured) {
+    GuestInfo info;
+    bool shouldNotify = false;
+
+    {
+        std::unique_lock lock(mutex_);
+        auto it = guests_.find(streamId);
+        if (it != guests_.end() && it->second.isFeatured != featured) {
+            it->second.isFeatured = featured;
+            info = it->second;
+            shouldNotify = true;
+        }
+    }
+
+    if (shouldNotify) {
+        invokeGuestStateChanged(streamId, info);
+    }
+}
+
+void RoomStateManager::onGuestHiddenChanged(const std::string& streamId, bool hidden) {
+    GuestInfo info;
+    bool shouldNotify = false;
+
+    {
+        std::unique_lock lock(mutex_);
+        auto it = guests_.find(streamId);
+        if (it != guests_.end() && it->second.isHidden != hidden) {
+            it->second.isHidden = hidden;
+            info = it->second;
+            shouldNotify = true;
+        }
+    }
+
+    if (shouldNotify) {
+        invokeGuestStateChanged(streamId, info);
+    }
+}
+
+void RoomStateManager::onGuestLabelChanged(const std::string& streamId, const std::string& label) {
+    GuestInfo info;
+    bool shouldNotify = false;
+    std::string safe = label;
+    if (safe.size() > 100) {
+        safe.resize(100);
+    }
+
+    {
+        std::unique_lock lock(mutex_);
+        auto it = guests_.find(streamId);
+        if (it != guests_.end() && !safe.empty() && it->second.label != safe) {
+            it->second.label = safe;
+            info = it->second;
+            shouldNotify = true;
+        }
+    }
+
+    if (shouldNotify) {
+        invokeGuestStateChanged(streamId, info);
+    }
+}
+
 // ===== Room settings persistence =====
 
 void RoomStateManager::setRoomName(const std::string& name) {

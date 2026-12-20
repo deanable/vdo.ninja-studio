@@ -35,6 +35,9 @@ struct GuestInfo {
     bool isMuted = false;       ///< Audio mute state
     bool isBlinded = false;     ///< Video blind/mute state
     bool isInProgram = false;   ///< Tally: true = live (red), false = preview (green)
+    int slot = 0;               ///< VDO.Ninja layout slot (0 = no slot)
+    bool isFeatured = false;    ///< Highlighted (solo video) for everyone
+    bool isHidden = false;      ///< Hidden from the room video (director hide)
     int bitrateKbps = 0;        ///< Current bitrate in kbps
     float packetLossPct = 0.0f; ///< Packet loss percentage
     std::string resolution;     ///< Video resolution string (e.g. "1280x720")
@@ -100,6 +103,26 @@ public:
     /// @param streamId The guest's stream ID
     /// @param inProgram True if in program (red tally), false if preview (green)
     void onGuestProgramStateChanged(const std::string& streamId, bool inProgram);
+
+    /// @brief Guest layout slot changed (unique_lock for write)
+    /// @param streamId The guest's stream ID
+    /// @param slot Slot number (0 = no slot)
+    void onGuestSlotChanged(const std::string& streamId, int slot);
+
+    /// @brief Guest highlight (solo video) state changed (unique_lock for write)
+    /// @param streamId The guest's stream ID
+    /// @param featured True if the guest is highlighted
+    void onGuestFeaturedChanged(const std::string& streamId, bool featured);
+
+    /// @brief Guest hide state changed (unique_lock for write)
+    /// @param streamId The guest's stream ID
+    /// @param hidden True if the guest is hidden from the room video
+    void onGuestHiddenChanged(const std::string& streamId, bool hidden);
+
+    /// @brief Guest label changed (unique_lock for write)
+    /// @param streamId The guest's stream ID
+    /// @param label New label (cut to 100 characters)
+    void onGuestLabelChanged(const std::string& streamId, const std::string& label);
 
     // ===== Room settings persistence =====
 

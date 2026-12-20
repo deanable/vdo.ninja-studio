@@ -55,6 +55,8 @@ add_library(vdoninja-studio MODULE
     src/core/RoomStateManager.cpp
     src/core/VdoBridge.cpp
     src/ui/DirectorDock.cpp
+    src/ui/DirectorPreview.cpp
+    src/ui/GuestWall.cpp
     src/sources/VdoGuestSource.cpp
     src/sources/VdoOutputSource.cpp
 )
