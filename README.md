@@ -1,0 +1,211 @@
+# VDO.Ninja Studio
+
+VDO.Ninja Studio is a native C++ plugin for OBS Studio on Windows.
+It puts VDO.Ninja guest video and audio directly into OBS scenes.
+You do not need a separate browser window.
+
+The plugin adds:
+
+- A **VDO.Ninja Director** dock inside OBS.
+  You use it to pick the server, enter the room name, start the room, see guests,
+  copy invite links and control guests.
+- **One OBS source type for each guest in the room.**
+  Each guest type shows video, audio and a name.
+- **All Guests Feed**. It shows every guest in the room as one mixed video.
+- **Room Output Feed**. It shows the same room mix. It has its own room,
+  password, codec and bitrate settings.
+
+Current version: **1.0.21** (see `vdoninja-studio-installer.iss`,
+`data/vdoninja-studio.json`, `buildspec.json`).
+
+### Auto-add guests to output
+
+The room bar includes an **Auto-add to output** checkbox. When it is on,
+every guest that joins the room is added to the output scene automatically.
+The scene number is the one in the **Output scene** selector (1-8).
+
+This saves you from clicking **Add** for each guest.
+
+### Slot column in Director dock guest table
+
+The director dock guest table now includes a **Slot** column (column 5, where the
+former **On/Air** button was). Clicking it toggles a guest between **No slot** and
+**Slot 1** (layout position). This uses the VDO.Ninja `setslot` API command instead
+of the `addScene` command. The scene selector (**Output scene: 1-8**) at the top of
+the dock still controls which program scene guests are added to, but the Slot column
+specifies the layout slot within that scene.
+
+| Slot button | Toggles guest between No slot and Slot 1 |
+| --- | --- |
+
+This is useful for positioning guests in the mixer layout without removing them
+from the output scene.
+
+## Requirements
+
+- Windows x64.
+- OBS Studio with the `obs-browser` module.
+  OBS ships `obs-browser` by default. The plugin refuses to load without it.
+- Visual Studio 2022 with the C++ desktop workload.
+- CMake 3.22 or newer.
+- Inno Setup 7 (only to make the installer).
+
+The build downloads OBS 31.1.1 headers and prebuilt dependencies itself.
+The OBS frontend test was done on OBS 33.0.3.
+
+## Build
+
+From a Git Bash shell in the project folder:
+
+```bash
+cmake --preset windows-msvc
+cmake --build --preset windows-msvc-release
+```
+
+Output files:
+
+- `build/RelWithDebInfo/vdoninja-studio.dll`
+- `build/rundir/RelWithDebInfo/vdoninja-studio/` (JSON metadata and locale files)
+
+The CMake preset downloads dependencies into `.deps/` on the first run.
+`cmake/common/buildspec_common.cmake` builds `obs-frontend-api` from the OBS
+source tree.
+
+## Package the installer
+
+```bash
+"/c/Program Files/Inno Setup 7/ISCC.exe" vdoninja-studio-installer.iss
+```
+
+Output file: `Output/vdoninja-studio-setup.exe`.
+
+The installer copies:
+
+| File | Destination |
+| --- | --- |
+| `vdoninja-studio.dll` | `%ProgramFiles%\obs-studio\obs-plugins\64bit` |
+| `vdoninja-studio.json` | `%ProgramFiles%\obs-studio\obs-plugins\64bit\vdoninja-studio` |
+| `en-US.ini` | `%ProgramFiles%\obs-studio\data\obs-plugins\vdoninja-studio\locale` |
+
+It also deletes files left by older installs.
+The uninstaller removes the DLL, the JSON, the locale and the legacy
+`%ProgramData%\obs-studio\plugins\vdoninja-studio` folder.
+
+When you bump the version, change these three files together:
+
+1. `vdoninja-studio-installer.iss` (`AppVersion=`)
+2. `data/vdoninja-studio.json` (`"version"`)
+3. `buildspec.json` (`"version"`)
+
+## Use
+
+1. Open OBS. Find the **VDO.Ninja Director** dock.
+2. Pick the server. Use `vdo.ninja (default)` or `Self-hosted...` with a URL.
+3. Click **Connect to vdo.ninja**.
+4. Type the room name. Turn on **Password protected** if the room has a
+   password. Click **Start Room**.
+5. Copy an invite link with **Copy Invite** and send it to a guest.
+   The arrow next to the button has other link types:
+   guest invite, guest invite with a name, guest invite with a stream ID,
+   and a co-director link.
+6. When guests join, they show in the guest list.
+   Each guest also gets its own entry in the OBS **Add Source** menu, named
+   `Guest Video Feed: <guest name>`.
+7. To show the whole room as one picture, add **All Guests Feed** or
+   **Room Output Feed** as an OBS source.
+
+### Guest tiles
+
+The **Guest tiles** view shows one live tile for each guest.
+Each tile has a slot badge and a control bar that shows when the mouse is
+over the tile:
+
+| Control | What it does |
+| --- | --- |
+| Slot badge | Click to pick a layout slot (1-10) or **No slot**. The color matches the VDO.Ninja mixer. |
+| Mute / Unmute | Mute or unmute the guest microphone. |
+| Blind / Unblind | Turn the guest camera off or on. |
+| Add / Remove | Put the guest in the output scene, or take the guest out. |
+| Hide / Unhide | Hide or show the guest in the room video (like the mixer Hide button). |
+| Kick | Remove the guest from the room. |
+| Highlight | Toggle the solo video (highlight) of the guest for everyone. |
+| Copy ID | Copy the guest stream ID. |
+| Copy link | Copy the guest solo view link. |
+| Rename | Give the guest a new display name in the room. |
+
+Drag one tile onto another tile to swap their slots.
+
+Below the tiles, the **Layout** row shows small previews of the automatic
+layout and the eight mixer layouts. Click one to change the layout that the
+scene (output) viewers use.
+
+### Guest source properties
+
+Each guest source type opens the same properties:
+
+| Setting | What it does |
+| --- | --- |
+| Name | Label used in the VDO.Ninja view link. It starts with the guest label. |
+| Video Feed | Guest stream used for video. |
+| Audio Feed | Guest stream used for audio, or **None**. |
+| Codec | `h264`, `vp8`, `vp9` or `av1`. First choice is `h264`. |
+| Bitrate (kbps) | Video bitrate from 500 to 20000, step 250. First choice is 4000. |
+
+### Output feed properties
+
+**Room Output Feed** and **All Guests Feed** have:
+
+| Setting | What it does |
+| --- | --- |
+| Room | Room name. Empty means "use the room in the dock". |
+| Password | Room password. Empty means "use the password in the dock". |
+| Codec | `h264`, `vp8`, `vp9` or `av1`. |
+| Bitrate (kbps) | Video bitrate from 500 to 20000, step 250. |
+
+The output feed uses a VDO.Ninja **scene** link (`?scene=0&room=<room>`).
+That link adds every guest in the room automatically and shows their mixed
+video. It does not show the director control room.
+
+## Project layout
+
+```text
+CMakeLists.txt                 Plugin target, dependencies, source list
+CMakePresets.json              windows-msvc and windows-msvc-release presets
+buildspec.json                 OBS and dependency versions and hashes
+vdoninja-studio-installer.iss  Inno Setup script
+data/
+  vdoninja-studio.json         Plugin metadata
+  locale/en-US.ini             English strings (flat key="value" lines)
+src/
+  plugin-main.cpp              OBS module load and unload
+  core/
+    RoomStateManager.hpp/.cpp  Thread-safe guest and room state, persistence
+    VdoBridge.hpp/.cpp         Director page browser, remote API polling and commands
+    VdoUrlBuilder.hpp          URL builders and helpers
+    WinHttpGet.hpp             WinHTTP GET client
+  sources/
+    VdoGuestSource.hpp/.cpp    Guest source manager, per-guest source types
+    VdoOutputSource.hpp/.cpp   Room Output Feed and All Guests Feed types
+  ui/
+    DirectorDock.hpp/.cpp      Qt6 dock widget
+cmake/                         OBS plugin template build helpers
+docs/                          Documentation (see below)
+.planning/                     Work notes and phase plans
+spec.md                        Original technical specification
+Improve.md                     Code review notes
+```
+
+## Documentation
+
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — how the parts fit together,
+  data flow, threads, links, saved settings and the build pipeline.
+- [docs/CODEBASE.md](docs/CODEBASE.md) — file-by-file and function-by-function
+  reference of every source file.
+- [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) — log lines, common
+  problems and known code issues.
+- [docs/Vdo - API reference - Ninja Docs.md](docs/Vdo%20-%20API%20reference%20-%20Ninja%20Docs.md)
+  — the VDO.Ninja remote API reference.
+
+## License
+
+GPL-2.0-or-later. Copyright (C) 2025 Wednesday Solutions.
