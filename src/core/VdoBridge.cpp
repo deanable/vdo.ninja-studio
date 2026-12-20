@@ -24,6 +24,8 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
 #include <obs-module.h>
 #include <obs-frontend-api.h>
 
+#include <bcrypt.h>
+
 #include <QTimer>
 
 #include <nlohmann/json.hpp>
@@ -105,15 +107,21 @@ VdoBridge::~VdoBridge() {
 }
 
 std::string VdoBridge::generateApiKey() {
+    // The key is the only credential on api.vdo.ninja, so it must come from the
+    // OS random generator (128 bits), not a 32-bit-seeded PRNG.
     static const char hex_chars[] = "0123456789abcdef";
-    std::random_device rd;
-    std::mt19937 gen(rd());
-    std::uniform_int_distribution<> dis(0, 15);
+    unsigned char bytes[16] = {};
+    const NTSTATUS status = BCryptGenRandom(nullptr, bytes, sizeof(bytes), BCRYPT_USE_SYSTEM_PREFERRED_RNG);
+    if (status < 0) {
+        blog(LOG_ERROR, "[VdoBridge] BCryptGenRandom failed (0x%08lx)", static_cast<unsigned long>(status));
+        return std::string();
+    }
 
     std::string key;
     key.reserve(32);
-    for (int i = 0; i < 32; ++i) {
-        key += hex_chars[dis(gen)];
+    for (unsigned char b : bytes) {
+        key += hex_chars[b >> 4];
+        key += hex_chars[b & 0x0F];
     }
     return key;
 }
@@ -143,6 +151,9 @@ bool VdoBridge::startDirector(const DirectorConfig& config) {
 
     currentConfig_ = config;
     bridgeApiKey_ = generateApiKey();
+    if (bridgeApiKey_.empty()) {
+        return false;
+    }
     {
         std::lock_guard<std::mutex> lock(http_->lock);
         http_->alive = true;
@@ -163,9 +174,11 @@ bool VdoBridge::startDirector(const DirectorConfig& config) {
     obs_data_set_string(settings, "url", directorUrl.c_str());
     obs_data_set_int(settings, "width", 1920);
     obs_data_set_int(settings, "height", 1080);
-    obs_data_set_bool(settings, "reroute_audio", false);
+    // Route page audio into OBS only. Never play guest sound through the
+    // computer speakers: that loops back through the microphone.
+    obs_data_set_bool(settings, "reroute_audio", true);
     obs_data_set_bool(settings, "shutdown", false);
-    obs_data_set_bool(settings, "restart_when_active", true);
+    obs_data_set_bool(settings, "restart_when_active", false);
     // Hide the Director page: the dock is the visible UI.
     obs_data_set_string(settings, "css", "body { display: none; }");
 
@@ -196,6 +209,9 @@ void VdoBridge::stopDirector() {
 
     blog(LOG_INFO, "[VdoBridge] Stopping Director bridge");
 
+    // Let any preview drop its reference first.
+    emit directorStopping();
+
     // Set shutdown flag to stop the browser page cleanly.
     obs_data_t* settings = obs_data_create();
     obs_data_set_bool(settings, "shutdown", true);
@@ -211,6 +227,22 @@ void VdoBridge::stopDirector() {
 
 bool VdoBridge::isDirectorActive() const {
     return directorSource_ != nullptr;
+}
+
+void VdoBridge::setPreviewVisible(bool visible) {
+    if (!directorSource_) {
+        return;
+    }
+
+    obs_data_t* settings = obs_data_create();
+    // The page is blank while the preview is hidden. restart_when_active stays
+    // off so showing the preview does not reload the page and drop the room.
+    obs_data_set_string(settings, "css", visible ? "" : "body { display: none; }");
+    obs_data_set_bool(settings, "restart_when_active", false);
+    obs_data_set_int(settings, "width", 1280);
+    obs_data_set_int(settings, "height", 720);
+    obs_source_update(directorSource_, settings);
+    obs_data_release(settings);
 }
 
 void VdoBridge::sendApiCommand(const std::string& action,
@@ -294,6 +326,137 @@ void VdoBridge::sendAddSceneCommand(const std::string& target, int scene) {
 
     sendApiCommand("addScene", target, std::to_string(scene));
     blog(LOG_DEBUG, "[VdoBridge] sendAddSceneCommand: target=%s, scene=%d", target.c_str(), scene);
+}
+
+void VdoBridge::sendSceneMembershipCommand(const std::string& target, int scene, bool enabled) {
+    if (target.empty()) {
+        blog(LOG_WARNING, "[VdoBridge] sendSceneMembershipCommand: empty target");
+        return;
+    }
+    if (scene < 0 || scene > 8) {
+        blog(LOG_WARNING, "[VdoBridge] sendSceneMembershipCommand: invalid scene %d", scene);
+        return;
+    }
+    const std::string base = apiBaseUrl();
+    if (base.empty()) {
+        blog(LOG_WARNING, "[VdoBridge] Cannot set scene: Director bridge not active");
+        return;
+    }
+
+    // setScene with value2 sets the state explicitly. Older VDO.Ninja versions
+    // lack it; then the fallback is the plain addScene toggle.
+    nlohmann::json payload = {
+        {"action", "setScene"},
+        {"target", target},
+        {"value", scene},
+        {"value2", enabled},
+    };
+    const std::string postUrl = base;
+    const std::string json = payload.dump();
+    const std::string toggleUrl = base + "/addScene/" + vdoUrl::encodeQueryValue(target) + "/" +
+                                  std::to_string(scene);
+
+    std::thread([postUrl, json, toggleUrl, target, scene, enabled]() {
+        std::string body;
+        std::string error;
+        std::string text;
+        if (vdoHttp::httpPostJson(postUrl, json, body, error)) {
+            text = shortBody(body);
+        }
+        blog(LOG_INFO, "[VdoBridge] setScene guest=%s scene=%d in=%d answer='%s' %s",
+             target.c_str(), scene, enabled ? 1 : 0, text.c_str(), error.c_str());
+
+        // A page that knows setScene answers with the new state. Done only
+        // when that state is the one asked for. Some pages answer "false"
+        // without acting on value2, so a mismatch falls back to the toggle.
+        const std::string wanted = enabled ? "true" : "false";
+        if (text == wanted) {
+            return;
+        }
+
+        if (!vdoHttp::httpGet(toggleUrl, body, error)) {
+            blog(LOG_WARNING, "[VdoBridge] addScene request failed: %s", error.c_str());
+            return;
+        }
+        const std::string toggled = shortBody(body);
+        blog(LOG_INFO, "[VdoBridge] addScene toggle guest=%s scene=%d answer='%s'",
+             target.c_str(), scene, toggled.c_str());
+
+        // The toggle answers with the new state. If it went the wrong way
+        // (the guest was already in that state), toggle once more.
+        const bool nowIn = toggled == "true";
+        if ((toggled == "true" || toggled == "false") && nowIn != enabled) {
+            if (vdoHttp::httpGet(toggleUrl, body, error)) {
+                blog(LOG_INFO, "[VdoBridge] addScene toggled back guest=%s answer='%s'",
+                     target.c_str(), shortBody(body).c_str());
+            }
+        }
+    }).detach();
+}
+
+void VdoBridge::sendSetSlotCommand(const std::string& target, int slot) {
+    if (target.empty()) {
+        blog(LOG_WARNING, "[VdoBridge] sendSetSlotCommand: empty target");
+        return;
+    }
+    if (slot < 0 || slot > 99) {
+        blog(LOG_WARNING, "[VdoBridge] sendSetSlotCommand: invalid slot %d", slot);
+        return;
+    }
+
+    sendApiCommand("setslot", target, std::to_string(slot));
+    blog(LOG_DEBUG, "[VdoBridge] sendSetSlotCommand: target=%s, slot=%d", target.c_str(), slot);
+}
+
+void VdoBridge::sendSoloVideoCommand(const std::string& target) {
+    if (target.empty()) {
+        blog(LOG_WARNING, "[VdoBridge] sendSoloVideoCommand: empty target");
+        return;
+    }
+
+    // The API toggles the highlight; a "null" value keeps the toggle.
+    sendApiCommand("soloVideo", target, "null");
+    blog(LOG_DEBUG, "[VdoBridge] sendSoloVideoCommand: target=%s", target.c_str());
+}
+
+void VdoBridge::sendLayoutCommand(int layout) {
+    if (layout < 0 || layout > 8) {
+        blog(LOG_WARNING, "[VdoBridge] sendLayoutCommand: invalid layout %d", layout);
+        return;
+    }
+
+    if (layout == 0) {
+        // False removes the custom layout and returns to the automatic layout.
+        sendApiCommand("layout", "null", "false");
+    } else {
+        sendApiCommand("layout", "null", std::to_string(layout));
+    }
+    blog(LOG_DEBUG, "[VdoBridge] sendLayoutCommand: layout=%d", layout);
+}
+
+void VdoBridge::sendRenameCommand(const std::string& target, const std::string& label) {
+    if (target.empty() || label.empty()) {
+        blog(LOG_WARNING, "[VdoBridge] sendRenameCommand: empty target or label");
+        return;
+    }
+
+    // "label" is a custom action in the self-hosted VDO.Ninja page (lib.js):
+    // it updates the guest label and sends the changeLabel message to the guest.
+    sendApiCommand("label", target, label);
+    blog(LOG_DEBUG, "[VdoBridge] sendRenameCommand: target=%s label=%s",
+         target.c_str(), label.c_str());
+}
+
+void VdoBridge::sendHideCommand(const std::string& target, bool hide) {
+    if (target.empty()) {
+        blog(LOG_WARNING, "[VdoBridge] sendHideCommand: empty target");
+        return;
+    }
+
+    // "hide" is a custom action in the self-hosted VDO.Ninja page (lib.js):
+    // it calls the page's own hide/unhide guest function.
+    sendApiCommand("hide", target, hide ? "true" : "false");
+    blog(LOG_DEBUG, "[VdoBridge] sendHideCommand: target=%s hide=%d", target.c_str(), hide ? 1 : 0);
 }
 
 void VdoBridge::sendBitrateCommand(const std::string& target, int bitrateKbps) {
@@ -423,6 +586,37 @@ void VdoBridge::applyDetails(const nlohmann::json& details) {
         }
         if (current && current->isBlinded != videoMuted) {
             roomState_->onGuestVideoMuteChanged(streamId, videoMuted);
+        }
+
+        const int slot = jsonInt(guest, "slot");
+        const bool featured = jsonBool(guest, "featured");
+        if (current && current->slot != slot) {
+            roomState_->onGuestSlotChanged(streamId, slot);
+        }
+        if (current && current->isFeatured != featured) {
+            roomState_->onGuestFeaturedChanged(streamId, featured);
+        }
+        if (current && current->label != label) {
+            roomState_->onGuestLabelChanged(streamId, label);
+        }
+
+        bool hidden = false;
+        auto others = guest.find("others");
+        if (others != guest.end() && others->is_object()) {
+            auto hide = others->find("hide-guest");
+            if (hide != others->end()) {
+                if (hide->is_boolean()) {
+                    hidden = hide->get<bool>();
+                } else if (hide->is_number()) {
+                    hidden = hide->get<int>() != 0;
+                } else if (hide->is_string()) {
+                    const std::string value = hide->get<std::string>();
+                    hidden = (value == "1" || value == "true");
+                }
+            }
+        }
+        if (current && current->isHidden != hidden) {
+            roomState_->onGuestHiddenChanged(streamId, hidden);
         }
     }
 

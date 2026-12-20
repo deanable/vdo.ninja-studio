@@ -18,8 +18,96 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
 #pragma once
 
 #include <string>
+#include <vector>
 
 namespace vdoUrl {
+
+/// One element of a VDO.Ninja layout. Positions are percent of the canvas.
+struct LayoutElement {
+    double x = 0;        ///< Left edge, percent
+    double y = 0;        ///< Top edge, percent
+    double w = 100;      ///< Width, percent
+    double h = 100;      ///< Height, percent
+    int slot = 0;        ///< Zero-based guest slot
+    int z = 0;           ///< Stack order (0 = bottom)
+    bool cover = false;  ///< Crop the video to fill the box
+};
+
+/// The eight default layouts of the VDO.Ninja mixer, in order. Layout 0 is the
+/// automatic layout and is not in this list.
+inline const std::vector<std::vector<LayoutElement>>& defaultLayouts() {
+    static const std::vector<std::vector<LayoutElement>> layouts = {
+        // 1: single guest, slot 1
+        {{0, 0, 100, 100, 0, 0, false}},
+        // 2: single guest, slot 2
+        {{0, 0, 100, 100, 1, 0, false}},
+        // 3: single guest, slot 3
+        {{0, 0, 100, 100, 2, 0, false}},
+        // 4: single guest, slot 4
+        {{0, 0, 100, 100, 3, 0, false}},
+        // 5: two guests side by side
+        {{0, 0, 50, 100, 0, 0, false}, {50, 0, 50, 100, 1, 0, false}},
+        // 6: picture in picture
+        {{0, 0, 100, 100, 1, 0, false}, {70, 70, 30, 30, 0, 1, true}},
+        // 7: 2 x 2 grid
+        {{0, 0, 50, 50, 0, 0, true}, {50, 0, 50, 50, 1, 0, true},
+         {0, 50, 50, 50, 2, 0, true}, {50, 50, 50, 50, 3, 0, true}},
+        // 8: one big guest, three small guests
+        {{0, 16.667, 66.667, 66.667, 0, 0, true},
+         {66.667, 0, 33.333, 33.333, 1, 0, true},
+         {66.667, 33.333, 33.333, 33.333, 2, 0, true},
+         {66.667, 66.667, 33.333, 33.333, 3, 0, true}},
+    };
+    return layouts;
+}
+
+/// Format a layout number without trailing zeros.
+inline std::string formatLayoutNumber(double value) {
+    std::string text = std::to_string(value);
+    const size_t dot = text.find('.');
+    if (dot != std::string::npos) {
+        while (!text.empty() && text.back() == '0') {
+            text.pop_back();
+        }
+        if (!text.empty() && text.back() == '.') {
+            text.pop_back();
+        }
+    }
+    return text.empty() ? "0" : text;
+}
+
+/// The default layouts as a JSON array, for the VDO.Ninja `layouts` parameter.
+inline std::string defaultLayoutsJson() {
+    std::string out = "[";
+    const auto& layouts = defaultLayouts();
+    for (size_t i = 0; i < layouts.size(); ++i) {
+        if (i > 0) {
+            out += ",";
+        }
+        out += "[";
+        for (size_t j = 0; j < layouts[i].size(); ++j) {
+            const LayoutElement& e = layouts[i][j];
+            if (j > 0) {
+                out += ",";
+            }
+            out += "{\"x\":" + formatLayoutNumber(e.x) +
+                   ",\"y\":" + formatLayoutNumber(e.y) +
+                   ",\"w\":" + formatLayoutNumber(e.w) +
+                   ",\"h\":" + formatLayoutNumber(e.h) +
+                   ",\"slot\":" + std::to_string(e.slot);
+            if (e.z != 0) {
+                out += ",\"z\":" + std::to_string(e.z);
+            }
+            if (e.cover) {
+                out += ",\"c\":true";
+            }
+            out += "}";
+        }
+        out += "]";
+    }
+    out += "]";
+    return out;
+}
 
 /// Percent-encode a query value (RFC 3986 query-safe subset).
 inline std::string encodeQueryValue(const std::string& value) {
@@ -86,6 +174,9 @@ inline std::string buildDirectorUrl(const std::string& hostUrl,
     if (!apiKey.empty()) {
         url += "&api=" + encodeQueryValue(apiKey);
     }
+    // Slots give each guest a layout position, and the layouts parameter lets
+    // the remote API switch between the default mixer layouts.
+    url += "&slotmode=1&layouts=" + encodeQueryValue(defaultLayoutsJson());
     return url;
 }
 
@@ -98,6 +189,34 @@ inline std::string buildDirectorUrl(const std::string& hostUrl,
                                     const std::string& codec,
                                     bool cleanOutput = true) {
     std::string url = normalizeHostUrl(hostUrl) + "/?director=" +
+                      encodeQueryValue(sanitizeRoomName(roomName));
+    if (!password.empty()) {
+        url += "&password=" + encodeQueryValue(password);
+    }
+    if (cleanOutput) {
+        url += "&cleanoutput";
+    }
+    url += "&bitrate=" + std::to_string(bitrateKbps);
+    if (!codec.empty()) {
+        url += "&codec=" + encodeQueryValue(codec);
+    }
+    return url;
+}
+
+/// Build a room scene URL that shows every guest together as one video mix.
+/// Use this for the output feed. The director URL opens the control room, so
+/// it must not be used for the output feed.
+/// `scene=0` adds every guest in the room automatically. `scene=1..8` shows only the
+/// guests the director added to that scene.
+/// Example: https://vdo.ninja/?scene=0&room=<room>&password=<pass>&cleanoutput&bitrate=<kbps>&codec=<codec>
+inline std::string buildSceneUrl(const std::string& hostUrl,
+                                 const std::string& roomName,
+                                 const std::string& password,
+                                 int bitrateKbps,
+                                 const std::string& codec,
+                                 bool cleanOutput = true,
+                                 int scene = 0) {
+    std::string url = normalizeHostUrl(hostUrl) + "/?scene=" + std::to_string(scene) + "&room=" +
                       encodeQueryValue(sanitizeRoomName(roomName));
     if (!password.empty()) {
         url += "&password=" + encodeQueryValue(password);
@@ -137,19 +256,18 @@ inline std::string buildGuestInviteUrl(const std::string& hostUrl,
 }
 
 /// Build a solo (view) URL for a guest stream.
-/// VDO.Ninja solo-view links always tag the stream id with a literal `:s`
-/// suffix (e.g. `view=<id>:s`); the web app strips it before matching the
-/// active stream. Appending it here (after percent-encoding, so the colon
-/// survives intact) keeps the URL in the same form the web app generates.
-/// Example: https://vdo.ninja/?view=<streamId>:s&room=<room>&solo&label=<label>&cleanoutput&bitrate=<kbps>&codec=<codec>
+/// Do NOT add a suffix to the stream id: VDO.Ninja reads `:s` as "screen
+/// share only" and then shows no camera video.
+/// Example: https://vdo.ninja/?view=<streamId>&room=<room>&solo&label=<label>&cleanoutput&bitrate=<kbps>&codec=<codec>
 inline std::string buildSoloViewUrl(const std::string& hostUrl,
                                     const std::string& streamId,
                                     const std::string& label,
                                     const std::string& room,
                                     const std::string& password,
                                     int bitrateKbps,
-                                    const std::string& codec) {
-    std::string url = normalizeHostUrl(hostUrl) + "/?view=" + encodeQueryValue(streamId) + ":s" +
+                                    const std::string& codec,
+                                    bool includeAudio = true) {
+    std::string url = normalizeHostUrl(hostUrl) + "/?view=" + encodeQueryValue(streamId) +
                       "&room=" + encodeQueryValue(sanitizeRoomName(room));
     if (!password.empty()) {
         url += "&password=" + encodeQueryValue(password);
@@ -161,6 +279,9 @@ inline std::string buildSoloViewUrl(const std::string& hostUrl,
     url += "&cleanoutput&bitrate=" + std::to_string(bitrateKbps);
     if (!codec.empty()) {
         url += "&codec=" + encodeQueryValue(codec);
+    }
+    if (!includeAudio) {
+        url += "&noaudio";
     }
     return url;
 }

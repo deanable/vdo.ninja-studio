@@ -21,7 +21,7 @@ find_package(obs-browser QUIET)
 
 # Qt6 via prebuilt obs-deps (auto-downloaded by buildspec)
 # Network is used by VdoBridge to call the VDO.Ninja remote API.
-find_package(Qt6 REQUIRED COMPONENTS Widgets Core Gui Network)
+find_package(Qt6 REQUIRED COMPONENTS Widgets Core Gui)
 
 # Find nlohmann/json (bundled with obs-deps).
 # Locate the obs-deps install directory instead of a hard-coded version.
@@ -71,6 +71,8 @@ target_link_libraries(vdoninja-studio PRIVATE
     # Windows HTTPS stack: Qt in OBS has no TLS backend, so the API calls use
     # WinHTTP (src/core/WinHttpGet.hpp) instead of Qt Network.
     winhttp
+    # BCryptGenRandom for the remote API key.
+    bcrypt
 )
 
 # Link obs-browser when it was found.

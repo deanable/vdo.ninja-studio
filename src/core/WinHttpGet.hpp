@@ -101,7 +101,8 @@ private:
 /// @param error Short reason on failure
 /// @param timeoutMs Connect/send/receive timeout
 /// @return true when the server answered with a 2xx status
-inline bool httpGet(const std::string& url, std::string& body, std::string& error, int timeoutMs = 5000)
+inline bool httpRequest(const wchar_t* method, const std::string& payload, const std::string& url,
+                        std::string& body, std::string& error, int timeoutMs)
 {
     body.clear();
     error.clear();
@@ -144,7 +145,7 @@ inline bool httpGet(const std::string& url, std::string& body, std::string& erro
         return false;
     }
 
-    Handle request(WinHttpOpenRequest(connection, L"GET", path.c_str(), nullptr, WINHTTP_NO_REFERER,
+    Handle request(WinHttpOpenRequest(connection, method, path.c_str(), nullptr, WINHTTP_NO_REFERER,
                                      WINHTTP_DEFAULT_ACCEPT_TYPES,
                                      secure ? WINHTTP_FLAG_SECURE : 0));
     if (!request.valid()) {
@@ -152,7 +153,11 @@ inline bool httpGet(const std::string& url, std::string& body, std::string& erro
         return false;
     }
 
-    if (!WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
+    const wchar_t* headers = payload.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : L"Content-Type: application/json";
+    const DWORD headersLength = payload.empty() ? 0 : static_cast<DWORD>(-1);
+    LPVOID data = payload.empty() ? WINHTTP_NO_REQUEST_DATA : const_cast<char*>(payload.data());
+    const DWORD dataLength = static_cast<DWORD>(payload.size());
+    if (!WinHttpSendRequest(request, headers, headersLength, data, dataLength, dataLength, 0) ||
         !WinHttpReceiveResponse(request, nullptr)) {
         error = "request failed, error " + std::to_string(GetLastError());
         return false;
@@ -173,6 +178,19 @@ inline bool httpGet(const std::string& url, std::string& body, std::string& erro
         body.append(buffer, read);
     }
     return true;
+}
+
+/// Send one HTTPS (or HTTP) GET request and read the whole answer.
+inline bool httpGet(const std::string& url, std::string& body, std::string& error, int timeoutMs = 5000)
+{
+    return httpRequest(L"GET", std::string(), url, body, error, timeoutMs);
+}
+
+/// Send one POST request with a JSON body and read the whole answer.
+inline bool httpPostJson(const std::string& url, const std::string& json, std::string& body,
+                         std::string& error, int timeoutMs = 5000)
+{
+    return httpRequest(L"POST", json, url, body, error, timeoutMs);
 }
 
 } // namespace vdoHttp

@@ -81,6 +81,21 @@ public:
     /// @brief Check if Director bridge is currently active
     bool isDirectorActive() const;
 
+    /// @brief The private Director browser_source, or nullptr when stopped.
+    /// @note Not owned by the caller. Take your own reference before keeping it,
+    ///       and drop it when directorStopping() fires.
+    obs_source_t* directorSource() const { return directorSource_; }
+
+    /// @brief Show or hide the Director page picture.
+    /// While hidden the page still runs, but its picture is blank.
+    void setPreviewVisible(bool visible);
+
+signals:
+    /// Emitted just before the Director source is released.
+    void directorStopping();
+
+public:
+
     // ===== Outbound commands (VDO.Ninja remote API) =====
 
     /// @brief Mute, unmute or toggle a guest microphone
@@ -101,6 +116,37 @@ public:
     /// @param target Guest stream ID
     /// @param scene Scene number (1-8)
     void sendAddSceneCommand(const std::string& target, int scene);
+
+    /// @brief Put a guest in a director scene, or take the guest out
+    /// @param target Guest stream ID
+    /// @param scene Scene number (0 to 8)
+    /// @param enabled true = in the scene (the output), false = out
+    void sendSceneMembershipCommand(const std::string& target, int scene, bool enabled);
+
+    /// @brief Put a guest in a layout slot, or clear the slot
+    /// @param target Guest stream ID
+    /// @param slot Slot number (1-99), 0 = no slot
+    void sendSetSlotCommand(const std::string& target, int slot);
+
+    /// @brief Toggle the highlight (solo video) of a guest for everyone
+    /// @param target Guest stream ID
+    void sendSoloVideoCommand(const std::string& target);
+
+    /// @brief Switch the layout of the scene (output) viewers
+    /// @param layout 0 = automatic layout, 1-8 = a default mixer layout
+    void sendLayoutCommand(int layout);
+
+    /// @brief Change the display label of a guest
+    /// @param target Guest stream ID
+    /// @param label New label (empty value ignored)
+    /// @note Uses the "label" action added to the self-hosted VDO.Ninja page.
+    void sendRenameCommand(const std::string& target, const std::string& label);
+
+    /// @brief Hide or unhide a guest in the room video
+    /// @param target Guest stream ID
+    /// @param hide true = hide the guest
+    /// @note Uses the "hide" action added to the self-hosted VDO.Ninja page.
+    void sendHideCommand(const std::string& target, bool hide);
 
     /// @brief Limit the incoming bitrate of the whole room
     /// @note The VDO.Ninja API has no per-guest bitrate command. A per-guest
