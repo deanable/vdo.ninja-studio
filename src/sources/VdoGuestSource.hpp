@@ -48,8 +48,21 @@ struct VdoGuestSourceData {
 struct VdoGuestSourceInstance {
     std::string videoStreamId;          ///< Video source stream ID
     std::string audioStreamId;          ///< Audio source stream ID
+    obs_source_t* source = nullptr;         ///< Parent source that owns this instance
     obs_source_t* videoBrowser = nullptr;   ///< Owned video browser_source, or nullptr
     obs_source_t* audioBrowser = nullptr;   ///< Owned audio browser_source, or nullptr
+};
+
+/// @brief OBS source type registered for one detected guest.
+///
+/// libobs keeps a copy of the info struct and the type_data pointer, so the
+/// entry is kept for the lifetime of the process once it is registered.
+struct VdoGuestSourceTypeEntry {
+    std::string typeId;       ///< OBS source type id (vdoninja_guest_<label>)
+    std::string streamId;     ///< Current stream ID of this guest
+    std::string label;        ///< Guest label
+    std::string displayName;  ///< Name shown in the OBS Add Source menu
+    struct obs_source_info info {}; ///< Registered type definition
 };
 
 class RoomStateManager;
@@ -65,6 +78,25 @@ public:
 
     /// @brief Set the dependencies. Call once from obs_module_load().
     void init(RoomStateManager* roomState, VdoBridge* vdoBridge);
+
+    /// @brief Register an OBS source type for one detected guest.
+    ///
+    /// The type shows up in the OBS Add Source menu with the guest label.
+    /// A new source gets the guest's video stream, audio stream and text set.
+    /// Must run on the OBS UI thread. Unknown guests are added to the list.
+    void registerGuestSourceType(const std::string& streamId, const std::string& label);
+
+    /// @brief Drop the cached data for a guest that left.
+    ///
+    /// The registered source type stays, so sources already in scenes keep
+    /// their type. The guest disappears from the source property lists.
+    void removeGuestSourceData(const std::string& streamId);
+
+    /// @brief Build the source properties: text, video, audio, codec, bitrate.
+    /// @param presetStreamId Optional guest stream ID to always list.
+    /// @param presetLabel Optional label for that guest.
+    obs_properties_t* buildGuestProperties(const std::string& presetStreamId = std::string(),
+                                           const std::string& presetLabel = std::string());
 
     /// @brief Create the instance data for one guest source.
     ///
@@ -108,6 +140,10 @@ private:
     std::map<std::string, VdoGuestSourceData> guests;
     std::vector<VdoGuestSourceInstance*> instances;
 
+    /// Dynamic per-guest source types (entries are kept for process lifetime).
+    std::map<std::string, VdoGuestSourceTypeEntry*> guestTypesByLabel;
+    std::vector<std::string> usedGuestTypeIds;
+
     /// Dependency references (set via init)
     RoomStateManager* roomState_ = nullptr;
     VdoBridge* vdoBridge_ = nullptr;
@@ -116,5 +152,8 @@ private:
 // Single global instance (defined in VdoGuestSource.cpp)
 extern VdoGuestSourceManager vdo_guest_source_manager;
 
-// OBS source info - registered in plugin-main.cpp
+// OBS source info - registered by vdoninja_guest_source_init()
 extern struct obs_source_info vdoninja_guest_source_info;
+
+// Set dependencies and register the guest source type.
+extern "C" void vdoninja_guest_source_init(RoomStateManager* roomState, VdoBridge* vdoBridge);

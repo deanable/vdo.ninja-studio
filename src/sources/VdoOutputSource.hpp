@@ -28,6 +28,8 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
 /// (&cleanoutput, no :s solo suffix).
 struct VdoOutputSourceInstance {
     std::string roomUrl;        ///< Full director URL with cleanoutput parameter
+    std::string browserName;    ///< Private browser_source name
+    obs_source_t* source = nullptr;   ///< Parent source that owns this instance
     obs_source_t* browser = nullptr;  ///< Owned browser_source
 };
 
@@ -74,5 +76,11 @@ extern VdoOutputSourceManager vdo_output_source_manager;
 // OBS source info - registered in VdoOutputSource.cpp
 extern struct obs_source_info vdoninja_output_source_info;
 
+// OBS source info for the amalgamated feed of all guests
+extern struct obs_source_info vdoninja_all_guests_source_info;
+
 // Initialize and register the output source type
 extern "C" void vdoninja_output_source_init(RoomStateManager* roomState, VdoBridge* vdoBridge);
+
+// Rebuild every output source from the current room and output scene
+extern "C" void vdoninja_output_sources_refresh(void);
