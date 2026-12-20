@@ -801,6 +801,19 @@ The guest page has a second row (`showRow`) above the layout row:
   60 seconds shows a reconnect banner.
 - `showBanner(text)`: writes to `bannerLabel_`.
 
+### Lower value tools (1.0.23)
+
+- `hidePageCheck_` ("Hide Director page", QSettings key `hideDirectorPage`, default
+  true): in `updatePreview()` the Director page view is skipped while it is checked.
+  Controls still work; the Director page keeps its hidden CSS.
+- Chat is not in the dock. The polling API has no incoming chat. The docs give
+  incoming chat only through the iframe API (`gotChat` postMessage), and this
+  bridge uses the remote API, not an iframe. `sendChat` and `sendDirectorChat`
+  exist in the remote API, but without incoming chat the panel was removed.
+- Settings file: `onSaveSettingsFile()` / `onLoadSettingsFile()` write and read a JSON
+  file (server, room, password in plain text, scene, bitrate, toggles). They call
+  `loadSettings()` and `updatePreview()` after load.
+
 ### State display helpers
 
 - `formatBitrate(kbps)`: `—` when <= 0, otherwise `<n> kbps`.

@@ -46,6 +46,11 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
 #include <QtGui/QShortcut>
 #include <QtCore/QDateTime>
 #include <QtCore/QVariant>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
+#include <QtCore/QFile>
+#include <QtCore/QTextStream>
+#include <QtWidgets/QFileDialog>
 
 namespace {
 
@@ -213,6 +218,15 @@ DirectorDock::DirectorDock(QWidget* parent) : QWidget(parent),
     showTableCheck_->setChecked(false);
     viewRow->addWidget(showTableCheck_);
 
+    hidePageCheck_ = new QCheckBox(QObject::tr("Hide Director page"), guestPage);
+    hidePageCheck_->setChecked(QSettings("VDO.Ninja", "Studio").value("hideDirectorPage", true).toBool());
+    hidePageCheck_->setToolTip(QObject::tr("Hide the Director page picture. The page still runs and all controls still work. On by default."));
+    viewRow->addWidget(hidePageCheck_);
+    connect(hidePageCheck_, &QCheckBox::toggled, this, [this](bool c) {
+        QSettings("VDO.Ninja", "Studio").setValue("hideDirectorPage", c);
+        updatePreview();
+    });
+
     auto* addAllButton = new QPushButton(QObject::tr("Add all"), guestPage);
     addAllButton->setToolTip(QObject::tr("Put every guest in the output."));
     auto* removeAllButton = new QPushButton(QObject::tr("Remove all"), guestPage);
@@ -275,6 +289,14 @@ DirectorDock::DirectorDock(QWidget* parent) : QWidget(parent),
     undoButton_->setEnabled(false);
     undoButton_->setToolTip(QObject::tr("Put the last removed guest back in the output (10 seconds)."));
     showRow->addWidget(undoButton_);
+    auto* saveSettingsFile = new QPushButton(QObject::tr("Save settings"), guestPage);
+    auto* loadSettingsFile = new QPushButton(QObject::tr("Load settings"), guestPage);
+    saveSettingsFile->setToolTip(QObject::tr("Save room, scene, bitrate and toggles to a JSON file."));
+    loadSettingsFile->setToolTip(QObject::tr("Load dock settings from a JSON file."));
+    showRow->addWidget(saveSettingsFile);
+    showRow->addWidget(loadSettingsFile);
+    connect(saveSettingsFile, &QPushButton::clicked, this, &DirectorDock::onSaveSettingsFile);
+    connect(loadSettingsFile, &QPushButton::clicked, this, &DirectorDock::onLoadSettingsFile);
     bannerLabel_ = new QLabel(guestPage);
     bannerLabel_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     showRow->addWidget(bannerLabel_, 1);
@@ -905,6 +927,9 @@ void DirectorDock::loadSettings() {
     // Load auto-add to output setting
     if (autoAddToOutputCheck_) {
         autoAddToOutputCheck_->setChecked(settings.value("autoAddToOutput", false).toBool());
+    }
+    if (hidePageCheck_) {
+        hidePageCheck_->setChecked(settings.value("hideDirectorPage", true).toBool());
     }
 }
 
@@ -1578,6 +1603,65 @@ void DirectorDock::onUndoRemove() {
     if (undoButton_) undoButton_->setEnabled(false);
 }
 
+// ===== Lower value: settings file =====
+
+void DirectorDock::onSaveSettingsFile() {
+    const QString path = QFileDialog::getSaveFileName(this, QObject::tr("Save dock settings"),
+        QStringLiteral("vdoninja-settings.json"), QObject::tr("JSON (*.json)"));
+    if (path.isEmpty()) return;
+    QJsonObject o;
+    o[QStringLiteral("serverUrl")] = QSettings("VDO.Ninja", "Studio").value("serverUrl", "https://vdo.ninja").toString();
+    o[QStringLiteral("roomName")] = roomNameEdit ? roomNameEdit->text() : QString();
+    // The file holds the room password in plain text. Keep it safe.
+    o[QStringLiteral("roomPassword")] = roomPasswordEdit ? roomPasswordEdit->text() : QString();
+    o[QStringLiteral("programScene")] = sceneSelectorSpin ? sceneSelectorSpin->value() : 1;
+    o[QStringLiteral("autoAddToOutput")] = autoAddToOutputCheck_ ? autoAddToOutputCheck_->isChecked() : false;
+    o[QStringLiteral("returnFeedEnabled")] = returnFeedCheck_ ? returnFeedCheck_->isChecked() : false;
+    o[QStringLiteral("autoLayout")] = autoLayoutCheck_ ? autoLayoutCheck_->isChecked() : false;
+    o[QStringLiteral("showVideo")] = showVideoCheck_ ? showVideoCheck_->isChecked() : true;
+    o[QStringLiteral("hideDirectorPage")] = hidePageCheck_ ? hidePageCheck_->isChecked() : true;
+    o[QStringLiteral("roomBitrate")] = roomBitrateSpin ? roomBitrateSpin->value() : 0;
+    QFile f(path);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Text)) return;
+    QTextStream ts(&f);
+    ts << QJsonDocument(o).toJson(QJsonDocument::Indented);
+    showBanner(QObject::tr("Saved settings to %1").arg(path));
+}
+
+void DirectorDock::onLoadSettingsFile() {
+    const QString path = QFileDialog::getOpenFileName(this, QObject::tr("Load dock settings"),
+        QString(), QObject::tr("JSON (*.json)"));
+    if (path.isEmpty()) return;
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) return;
+    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
+    if (!doc.isObject()) {
+        showBanner(QObject::tr("Settings file is not valid JSON"));
+        return;
+    }
+    const QJsonObject o = doc.object();
+    QSettings settings("VDO.Ninja", "Studio");
+    auto applyBool = [&settings, &o](const QString& key, QCheckBox* box) {
+        if (o.contains(key)) {
+            settings.setValue(key, o[key].toBool());
+            if (box) box->setChecked(o[key].toBool());
+        }
+    };
+    if (o.contains(QStringLiteral("serverUrl"))) settings.setValue("serverUrl", o[QStringLiteral("serverUrl")].toString());
+    if (o.contains(QStringLiteral("roomName")) && roomNameEdit) roomNameEdit->setText(o[QStringLiteral("roomName")].toString());
+    if (o.contains(QStringLiteral("roomPassword")) && roomPasswordEdit) roomPasswordEdit->setText(o[QStringLiteral("roomPassword")].toString());
+    if (o.contains(QStringLiteral("programScene")) && sceneSelectorSpin) sceneSelectorSpin->setValue(o[QStringLiteral("programScene")].toInt());
+    applyBool(QStringLiteral("autoAddToOutput"), autoAddToOutputCheck_);
+    applyBool(QStringLiteral("returnFeedEnabled"), returnFeedCheck_);
+    applyBool(QStringLiteral("autoLayout"), autoLayoutCheck_);
+    applyBool(QStringLiteral("showVideo"), showVideoCheck_);
+    applyBool(QStringLiteral("hideDirectorPage"), hidePageCheck_);
+    if (o.contains(QStringLiteral("roomBitrate")) && roomBitrateSpin) roomBitrateSpin->setValue(o[QStringLiteral("roomBitrate")].toInt());
+    loadSettings();
+    updatePreview();
+    showBanner(QObject::tr("Loaded settings from %1").arg(path));
+}
+
 void DirectorDock::updatePreview() {
     if (!preview_ || !showVideoCheck_ || !wall_ || !viewCombo_) {
         return;
@@ -1590,7 +1674,9 @@ void DirectorDock::updatePreview() {
     wall_->setVideoEnabled(running && wallView && wanted);
 
     // Director page: shows every guest on the one page the Director already has.
-    const bool pageView = running && !wallView;
+    // Hidden by default (Hide Director page). Controls still work while hidden.
+    const bool pageHidden = hidePageCheck_ && hidePageCheck_->isChecked();
+    const bool pageView = running && !wallView && !pageHidden;
     if (pageView) {
         vdoBridge_->setPreviewVisible(true);
         preview_->setSource(vdoBridge_->directorSource());

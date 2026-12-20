@@ -119,6 +119,8 @@ private:
     std::unordered_map<std::string, qint64> leftAtMs_;
     std::string lastRemovedId_;
     std::string lastRemovedLabel_;
+    // Lower value: hide page, settings file
+    QCheckBox* hidePageCheck_ = nullptr;
 
     // Layout preview thumbnails (mixer layouts 1-8 and the auto layout)
     QWidget* layoutBar_ = nullptr;
@@ -170,6 +172,8 @@ private:
     void saveShow(const QString& group, QComboBox* combo, bool full);
     void loadShow(const QString& group, QComboBox* combo, bool full);
     void onUndoRemove();
+    void onSaveSettingsFile();
+    void onLoadSettingsFile();
 
 private slots:
     void onConnect();

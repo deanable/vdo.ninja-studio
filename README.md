@@ -66,6 +66,14 @@ A new **show bar** sits above the guest wall:
 Limits: the VDO.Ninja API has no per-guest volume and no per-guest talkback.
 Per-guest sound is therefore mute only, plus Mute all. Talkback goes to all guests.
 
+### More dock tools (1.0.23)
+
+- **Hide Director page** — A checkbox in the view row hides the Director page picture.
+  It is on by default. All controls still work while the page is hidden.
+- **Save settings / Load settings** — Save room, server, scene, bitrate and toggles
+  to a JSON file, and load them back. The file holds the room password in plain
+  text. Keep it safe.
+
 ### Slot column in Director dock guest table
 
 The director dock guest table now includes a **Slot** column (column 5, where the
