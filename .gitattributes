@@ -1,0 +1,14 @@
+# Normalize text to LF in the repo; Windows checkouts still get CRLF via
+# core.autocrlf. This stops the "LF will be replaced by CRLF" churn.
+* text=auto
+
+# Batch files must always stay CRLF to run under cmd.exe.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Never normalize binaries.
+*.png binary
+*.jpg binary
+*.ico binary
+*.dll binary
+*.pdb binary

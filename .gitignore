@@ -60,6 +60,9 @@ __pycache__/
 # Auto-downloaded dependencies
 .deps/
 
+# Auto-generated build counter (rewritten on every CMake configure)
+cmake/.CMakeBuildNumber
+
 # Generated solution file
 *.slnx
 
