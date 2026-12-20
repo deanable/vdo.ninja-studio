@@ -663,7 +663,7 @@ A `QWidget` shown in the OBS dock. All UI text uses `QObject::tr(...)`.
 | `bitrateApplyButton` | `QPushButton*` | "Apply" |
 | `sceneSelectorSpin` | `QSpinBox*` | Named `sceneSelectorSpin`, 1..8, "Program Scene" |
 | `bottomStack` | `QStackedWidget*` | Page 0 = guest table, page 1 = room management |
-| `guestTable` | `QTableWidget*` | 8 columns (see below) |
+| `guestTable` | `QTableWidget*` | 9 columns (see below) |
 | `roomManagementPanel` | `QWidget*` | "Room Management" page |
 | `roomTable` | `QTableWidget*` | Columns Room, Status, Action |
 | `roomStateManager_`, `vdoBridge_` | raw pointers | Non-owning |
@@ -672,7 +672,7 @@ A `QWidget` shown in the OBS dock. All UI text uses `QObject::tr(...)`.
 
 ### Guest table columns (header)
 
-0 Name, 1 Tally, 2 Mute, 3 Blind, 4 Slot, 5 Bitrate, 6 Resolution, 7 Kick.
+0 Name, 1 Tally, 2 Mute, 3 Blind, 4 Slot, 5 Bitrate, 6 Resolution, 7 Health, 8 Kick.
 Header resizing is stretch, rows are selectable, cells are not editable.
 
 ### Signals
@@ -759,7 +759,9 @@ tooltip, and disables the bar.
     `Slot 1` and calls `sendSetSlotCommand` with 0 or 1.
   - column 5: bitrate text item (`formatBitrate`).
   - column 6: resolution text item (`formatResolution`).
-  - column 7: Kick button. A click calls `sendHangupCommand` and queues
+  - column 7: Health text item (`formatHealth`: Good/Fair/Poor from bitrate and packet loss).
+  - column 8: Kick button. A click asks for confirm, takes the guest out of the
+    output first, calls `sendHangupCommand` and queues
     `removeGuestRow(streamId)` with `Qt::QueuedConnection` (removing the
     button during its own click signal can crash Qt).
 - Appends `data` to `guests`.
@@ -776,6 +778,29 @@ entry in `guests`.
 name (or "(unnamed)"), status "Active" and a Terminate button wired to
 `onTerminateRoom`.
 
+### Show bar helpers (1.0.22)
+
+The guest page has a second row (`showRow`) above the layout row:
+
+- `rundownCombo_` / `presetCombo_` (editable). `saveShow(group, combo, full)`
+  stores guests by label (slot, muted, blinded, onAir) plus scene and layout
+  under `QSettings` groups `rundowns` and `presets`. `loadShow` matches guests
+  by label (stream IDs change on reconnect), applies slots always, and applies
+  mute/blind/output only for rundowns (`full = true`).
+- `autoLayoutCheck_`: when on, `applyLayoutForCount()` picks layout by guest
+  count (1->1, 2->5, 3-4->7, 5+->8, else 0) on join and leave.
+- `talkbackButton_` (hold): pressed saves the Return Feed state and forces it on;
+  released restores it. The API has no per-guest talkback, so this goes to all guests.
+- Selected actions use `selectedGuestIds()` (rows selected in the details table):
+  `onAddSelected`, `onRemoveSelected`, `onMuteSelected` (toggle), `onMuteAll`.
+- `onUndoRemove()`: re-adds `lastRemovedId_` for 10 seconds (`undoTimer_`).
+  Kick has no undo; both Kick buttons and Remove all ask for confirm.
+- Hotkeys: Ctrl+Shift+A/R/M for add/remove/mute selected, Ctrl+Z for undo.
+- `onAirIds_` mirrors the wall on-air state for leave/kick handling and undo.
+- `leftAtMs_` stores leave times by label. A join with the same label within
+  60 seconds shows a reconnect banner.
+- `showBanner(text)`: writes to `bannerLabel_`.
+
 ### State display helpers
 
 - `formatBitrate(kbps)`: `—` when <= 0, otherwise `<n> kbps`.
@@ -787,7 +812,9 @@ name (or "(unnamed)"), status "Active" and a Terminate button wired to
   adds the row and emits `guestJoined`. When the **Auto-add to output** 
   setting is enabled in the dock room bar, the guest is also added to the 
   output scene (using the currently selected scene number 1-8).
-- `onGuestLeft(streamId)`: removes the row and emits `guestLeft`.
+- `onGuestLeft(streamId)`: takes the guest out of the output first (if on air),
+  records the leave time for the reconnect check, removes the row and emits
+  `guestLeft`. Runs auto layout. A banner names the guest.
 - `onTallyChanged(streamId, tally)`: updates the tally text and emits
   `tallyChanged`.
 - `onMicToggled(streamId, mute)`: updates the mute button text and emits
@@ -806,6 +833,7 @@ The `onGuestStateChangedCallback` lambda updates the row for the stream ID:
 - Column 4 button text: `Slot <n>` when `slot > 0`, otherwise `No slot`.
 - Column 5 item text: `formatBitrate(bitrateKbps)`.
 - Column 6 item text: `formatResolution(resolution)`.
+- Column 7 item text: `formatHealth(bitrateKbps, packetLossPct)`.
 
 ---
 

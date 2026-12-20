@@ -38,6 +38,8 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
 #include <QtCore/QTimer>
 #include <vector>
 #include <string>
+#include <set>
+#include <unordered_map>
 
 #include "sources/VdoGuestSource.hpp"
 
@@ -103,6 +105,20 @@ private:
     QCheckBox* autoAddToOutputCheck_ = nullptr;
     // Return Feed checkbox (shown in room bar)
     QCheckBox* returnFeedCheck_ = nullptr;
+    // Show bar: rundown, presets, auto layout, talkback, selected actions, undo
+    QComboBox* rundownCombo_ = nullptr;
+    QComboBox* presetCombo_ = nullptr;
+    QCheckBox* autoLayoutCheck_ = nullptr;
+    QPushButton* talkbackButton_ = nullptr;
+    QPushButton* undoButton_ = nullptr;
+    QLabel* bannerLabel_ = nullptr;
+    QTimer* undoTimer_ = nullptr;
+    bool talkbackWasOn_ = false;
+    bool talkbackActive_ = false;
+    std::set<std::string> onAirIds_;
+    std::unordered_map<std::string, qint64> leftAtMs_;
+    std::string lastRemovedId_;
+    std::string lastRemovedLabel_;
 
     // Layout preview thumbnails (mixer layouts 1-8 and the auto layout)
     QWidget* layoutBar_ = nullptr;
@@ -146,6 +162,14 @@ private:
     void setupRoomManagement();
     void refreshRoomTable();
     void copyInviteLink(const QString& name, const QString& pushId);
+    void showBanner(const QString& text);
+    void setGuestOnAir(const std::string& streamId, bool onAir);
+    std::vector<std::string> selectedGuestIds() const;
+    void applyLayoutForCount();
+    void refreshShowCombos();
+    void saveShow(const QString& group, QComboBox* combo, bool full);
+    void loadShow(const QString& group, QComboBox* combo, bool full);
+    void onUndoRemove();
 
 private slots:
     void onConnect();
@@ -160,6 +184,14 @@ private slots:
     void onTerminateRoom();
     void onCreateRoom();
     void onSceneSelectorChanged(int scene);
+    void onSaveRundown();
+    void onLoadRundown();
+    void onSavePreset();
+    void onLoadPreset();
+    void onAddSelected();
+    void onRemoveSelected();
+    void onMuteSelected();
+    void onMuteAll(bool mute);
     void onGuestOnAirToggled(const std::string& streamId, bool onAir);
 
     // Signal handlers for when RoomStateManager/VdoBridge events occur

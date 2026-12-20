@@ -38,6 +38,34 @@ the audio feedback loop. Use headphones for everyone who speaks to prevent echo.
 
 The Return Feed setting persists across OBS restarts.
 
+### Director show bar (1.0.22)
+
+A new **show bar** sits above the guest wall:
+
+- **Show rundown** — Save guest order, slots, output state, mute and layout under a
+  name. Load it later with one click. Guests match by name, because stream IDs
+  change on reconnect.
+- **Safe presets** — Save scene, layout and slots only. Load a safe set with one click.
+- **Auto layout** — Pick layout by guest count: 1 guest = layout 1, 2 = 5, 3-4 = 7,
+  5 or more = 8. Runs on join and leave.
+- **Talkback (hold)** — Hold the button to send program audio to all guests.
+  Release restores the prior Return Feed state. The API has no per-guest talkback.
+- **Selected actions** — Select rows in the details table, then use Add sel.,
+  Remove sel., or Mute sel. **Remove all** now asks for confirm.
+- **Undo remove** — Put the last removed guest back in the output for 10 seconds.
+  Kick has no undo, so Kick now asks for confirm first.
+- **Hotkeys** — Ctrl+Shift+A add selected, Ctrl+Shift+R remove selected,
+  Ctrl+Shift+M mute selected, Ctrl+Z undo remove.
+- **Health column** — The details table shows Good, Fair, or Poor per guest, from
+  bitrate and packet loss. The API sends no signal value. Tiles already turn red
+  on high packet loss.
+- **Safe leave** — When a guest leaves or you kick a guest, the dock takes the guest
+  out of the output first. The banner names the guest. A guest who returns within
+  60 seconds shows as reconnected.
+
+Limits: the VDO.Ninja API has no per-guest volume and no per-guest talkback.
+Per-guest sound is therefore mute only, plus Mute all. Talkback goes to all guests.
+
 ### Slot column in Director dock guest table
 
 The director dock guest table now includes a **Slot** column (column 5, where the
