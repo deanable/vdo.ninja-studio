@@ -101,6 +101,8 @@ private:
     QSpinBox* sceneSelectorSpin;
     // Auto-add to output checkbox (shown in room bar)
     QCheckBox* autoAddToOutputCheck_ = nullptr;
+    // Return Feed checkbox (shown in room bar)
+    QCheckBox* returnFeedCheck_ = nullptr;
 
     // Layout preview thumbnails (mixer layouts 1-8 and the auto layout)
     QWidget* layoutBar_ = nullptr;

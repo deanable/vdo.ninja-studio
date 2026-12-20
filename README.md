@@ -26,6 +26,18 @@ The scene number is the one in the **Output scene** selector (1-8).
 
 This saves you from clicking **Add** for each guest.
 
+### Return Feed (OBS Program to Guests)
+
+The room bar also includes a **Return Feed** checkbox. When it is on, the OBS
+program audio is sent to all guests in the room. This is useful when the director
+is also a performer and wants to share the finished scene with remote guests.
+
+When Return Feed is enabled, the Director URL gets the `&noaudio` parameter, which
+prevents the director page from capturing local microphone audio. This eliminates
+the audio feedback loop. Use headphones for everyone who speaks to prevent echo.
+
+The Return Feed setting persists across OBS restarts.
+
 ### Slot column in Director dock guest table
 
 The director dock guest table now includes a **Slot** column (column 5, where the

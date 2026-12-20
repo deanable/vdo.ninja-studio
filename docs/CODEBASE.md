@@ -704,9 +704,11 @@ button), then `fullUIContainer` with the room bar, bitrate bar, and
 and "Password protected" checkbox, Start Room, Disconnect, Copy Invite (menu:
 Guest invite, Guest invite with a name..., Guest invite with a stream ID...,
 separator, Co-director link), Settings, Room Management, the "Output scene:"
-label and the scene spin box, and the "Auto-add to output" checkbox (which
+label and the scene spin box, the "Auto-add to output" checkbox (which
 when checked, automatically adds new guests to the output scene when they
-join).
+join), and the "Return Feed" checkbox (which when checked, routes OBS program
+audio to all guests and adds `&noaudio` to the director URL to prevent
+feedback).
 
 `setupBitrateBar()` creates the bitrate label, spin box, Apply button and
 tooltip, and disables the bar.
@@ -733,7 +735,7 @@ tooltip, and disables the bar.
 | `onTerminateRoom()` | Stops the director if active, clears guests and table, disables the bitrate bar, resets the room UI to the disconnected state and shows the login panel. |
 | `onCreateRoom()` | Switches to the guest page and focuses the room name field. |
 | `onGuestOnAirToggled(streamId, onAir)` | Emits `guestOnAirToggled`. |
-| `loadSettings()` | Loads `serverUrl` (selects the matching combo entry or `custom` plus the URL field), `roomName`, `roomPassword` and `programScene`. |
+| `loadSettings()` | Loads `serverUrl` (selects the matching combo entry or `custom` plus the URL field), `roomName`, `roomPassword`, `programScene` and `returnFeedEnabled`. |
 | `saveSettings()` | Saves `roomName`, `roomPassword` and `serverUrl` (custom field text when `custom`). |
 | `setRoomStarted(started)` | Shows the login panel or the full UI. |
 | `setRoomStateManager(manager)` | Stores the pointer and installs the three callbacks. Each callback queues work to the GUI thread with `QMetaObject::invokeMethod(..., Qt::QueuedConnection)`. |

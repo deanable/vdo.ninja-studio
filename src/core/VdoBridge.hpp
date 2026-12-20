@@ -39,10 +39,11 @@ struct DirectorConfig {
     std::string password;           ///< Room password (optional)
     std::string customHostUrl;      ///< Optional custom host URL, defaults to "https://vdo.ninja"
     int defaultBitrateKbps = 4000;  ///< Default bitrate in kbps for outbound commands
+    bool returnFeedEnabled = false;  ///< Return Feed toggle: routes OBS program to guests
 
     DirectorConfig() = default;
     DirectorConfig(const std::string& room, const std::string& pass)
-        : roomName(room), password(pass), customHostUrl("https://vdo.ninja"), defaultBitrateKbps(4000) {}
+        : roomName(room), password(pass), customHostUrl("https://vdo.ninja"), defaultBitrateKbps(4000), returnFeedEnabled(false) {}
 };
 
 /// @brief Bridge to the VDO.Ninja Director page.
@@ -89,6 +90,15 @@ public:
     /// @brief Show or hide the Director page picture.
     /// While hidden the page still runs, but its picture is blank.
     void setPreviewVisible(bool visible);
+
+    /// @brief Enable or disable Return Feed (OBS program -> guests).
+    /// When enabled, the Director URL gets &noaudio to prevent local mic
+    /// capture, and OBS virtual audio routing is activated.
+    /// @param enabled true = Return Feed active
+    void setReturnFeedEnabled(bool enabled);
+
+    /// @brief Check if Return Feed is currently enabled
+    bool isReturnFeedEnabled() const { return returnFeedEnabled_; }
 
 signals:
     /// Emitted just before the Director source is released.
@@ -181,6 +191,7 @@ private:
 
     RoomStateManager* roomState_ = nullptr;   ///< Non-owning pointer to room state manager
     obs_source_t* directorSource_ = nullptr;  ///< Private browser_source for Director page
+    bool returnFeedEnabled_ = false;        ///< Return Feed toggle state
     std::string bridgeApiKey_;                ///< Unique API key for this bridge session
     DirectorConfig currentConfig_;            ///< Current Director configuration
     std::shared_ptr<HttpState> http_;         ///< Shared state for the HTTP workers

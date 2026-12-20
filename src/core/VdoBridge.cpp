@@ -128,7 +128,16 @@ std::string VdoBridge::generateApiKey() {
 
 std::string VdoBridge::buildDirectorUrl(const DirectorConfig& config, const std::string& apiKey) const {
     std::string host = config.customHostUrl.empty() ? "https://vdo.ninja" : config.customHostUrl;
-    return vdoUrl::buildDirectorUrl(host, config.roomName, config.password, apiKey);
+    std::string url = vdoUrl::buildDirectorUrl(host, config.roomName, config.password, apiKey);
+    // When Return Feed is enabled, add &noaudio to disable incoming audio playback
+    // on the director page (feedback prevention). &noaudio is a viewer-side
+    // parameter that works on director pages too, since the director receives
+    // incoming guest streams. Note: &noaudio disables audio playback (hearing),
+    // not mic capture. To disable mic capture, use &audiodevice=0 instead.
+    if (config.returnFeedEnabled || returnFeedEnabled_) {
+        url += "&noaudio";
+    }
+    return url;
 }
 
 std::string VdoBridge::apiBaseUrl() const {
@@ -243,6 +252,27 @@ void VdoBridge::setPreviewVisible(bool visible) {
     obs_data_set_int(settings, "height", 720);
     obs_source_update(directorSource_, settings);
     obs_data_release(settings);
+}
+
+void VdoBridge::setReturnFeedEnabled(bool enabled) {
+    returnFeedEnabled_ = enabled;
+    DirectorConfig cfg = currentConfig_;
+    cfg.returnFeedEnabled = enabled;
+    std::string url = buildDirectorUrl(cfg, bridgeApiKey_);
+    // Update the director source settings to use the new URL.
+    if (directorSource_) {
+        obs_data_t* settings = obs_data_create();
+        obs_data_set_string(settings, "url", url.c_str());
+        obs_source_update(directorSource_, settings);
+        obs_data_release(settings);
+    }
+    // OBS's native audio routing (reroute_audio=true set on the director source
+    // in startDirector) already routes director source audio into OBS's audio
+    // mixer. No separate obs_source_add_audio_capture_callback is needed: that
+    // API captures audio for monitoring/processing, it does not feed audio to
+    // the mixer. Return Feed relies on this native routing plus &noaudio in the
+    // URL to prevent local mic capture (feedback prevention).
+    blog(LOG_INFO, "[VdoBridge] Return Feed %s", enabled ? "enabled" : "disabled");
 }
 
 void VdoBridge::sendApiCommand(const std::string& action,

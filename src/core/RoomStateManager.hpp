@@ -167,7 +167,6 @@ private:
     GuestMap guests_;                       ///< Guest registry keyed by streamId
     std::string roomName_;                  ///< Room name for persistence
     std::string password_;                  ///< Room password for persistence
-
     // ===== OBS Frontend save callback =====
 
     /// @brief Static trampoline for obs_frontend_save_cb signature
