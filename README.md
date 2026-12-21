@@ -15,7 +15,7 @@ The plugin adds:
 - **Room Output Feed**. It shows the same room mix. It has its own room,
   password, codec and bitrate settings.
 
-Current version: **1.0.30** (see `vdoninja-studio-installer.iss`,
+Current version: **1.0.32** (see `vdoninja-studio-installer.iss`,
 `data/vdoninja-studio.json`, `buildspec.json`).
 
 ### Auto-add guests to output
@@ -96,8 +96,9 @@ Per-guest sound is therefore mute only, plus Mute all. Talkback goes to all gues
   when the room state agrees.
 - **Check... (preflight)** — Lists problems before you go live: room not
   running, guests muted or blinded, guests not in the output, guests with a Poor
-  connection, room without a password, Return Feed on, and OBS not streaming or
-  recording. During the show the dock shows the names of guests with a Poor
+  connection, room without a password, Return Feed on, Return Feed on while an
+  OBS guest source is set to Listen (OBS Monitor Only), and OBS not streaming
+  or recording. During the show the dock shows the names of guests with a Poor
   connection and puts one line in the banner when a connection turns Poor.
 - **Guest tally** — The dock sends a tally light to each guest through the
   Director iframe: red when the guest is in the output scene or their OBS source
@@ -125,6 +126,20 @@ Per-guest sound is therefore mute only, plus Mute all. Talkback goes to all gues
 - This uses a private OBS view and audio stream per guest, the same approach as
   the Source Record plugin's Custom ffmpeg output. It needs `obs-ffmpeg`'s
   `ffmpeg_output`, which OBS ships by default.
+
+### Return Feed feedback guard (1.0.31)
+
+- While Return Feed is on (or talkback is held) and the room is running, the
+  dock watches the OBS program mix for a growing narrow-band tone (howling).
+- When it finds one, it turns Return Feed off, cancels a held talkback, and
+  shows a banner: `Feedback detected (<Hz> Hz): Return Feed turned off`.
+- Each trigger writes a log line with the tone frequency, peak level and rise.
+- The detector listens to OBS program mix Track 1, 200-5000 Hz. It needs a tone
+  that holds its frequency for about 0.25 s, grows by at least 6 dB and reaches
+  -24 dBFS. It can be tuned in the constants at the top of
+  `src/core/FeedbackDetector.cpp`.
+- It is a best-effort guard: sustained tones or music can trigger it, and it
+  cannot name the guest or device that caused the loop.
 
 ### Slot column in Director dock guest table
 

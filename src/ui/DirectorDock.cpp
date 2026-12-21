@@ -28,6 +28,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
 #include "core/VdoBridge.hpp"
 #include "core/VdoUrlBuilder.hpp"
 #include "core/GuestRecorder.hpp"
+#include "core/FeedbackDetector.hpp"
 #include "ui/DirectorPreview.hpp"
 #include "ui/GuestWall.hpp"
 #include "sources/VdoOutputSource.hpp"
@@ -329,6 +330,12 @@ DirectorDock::DirectorDock(QWidget* parent) : QWidget(parent),
         if (recorder_) recorder_->poll();
     });
     isoTimer_->start();
+
+    // Feedback guard for Return Feed: watches the OBS program mix for howling.
+    feedbackDetector_ = std::make_unique<FeedbackDetector>();
+    feedbackTimer_ = new QTimer(this);
+    feedbackTimer_->setInterval(100);
+    connect(feedbackTimer_, &QTimer::timeout, this, &DirectorDock::onFeedbackTick);
     auto* isoButton = new QToolButton(guestPage);
     isoButton->setText(QObject::tr("ISO"));
     isoButton->setPopupMode(QToolButton::InstantPopup);
@@ -461,12 +468,14 @@ DirectorDock::DirectorDock(QWidget* parent) : QWidget(parent),
         talkbackActive_ = true;
         talkbackWasOn_ = returnFeedCheck_ && returnFeedCheck_->isChecked();
         vdoBridge_->setReturnFeedEnabled(true);
+        updateFeedbackDetector();
         showBanner(QObject::tr("Talkback on: program audio to all guests"));
     });
     connect(talkbackButton_, &QPushButton::released, this, [this]() {
         if (!talkbackActive_) return;
         talkbackActive_ = false;
         if (vdoBridge_ && vdoBridge_->isDirectorActive()) vdoBridge_->setReturnFeedEnabled(talkbackWasOn_);
+        updateFeedbackDetector();
         showBanner(QObject::tr("Talkback off"));
     });
     // Hotkeys for selected guests. Ctrl+Z is undo remove.
@@ -705,6 +714,8 @@ DirectorDock::DirectorDock(QWidget* parent) : QWidget(parent),
 
 DirectorDock::~DirectorDock() {
     if (isoTimer_) isoTimer_->stop();
+    if (feedbackTimer_) feedbackTimer_->stop();
+    if (feedbackDetector_) feedbackDetector_->stop();
     if (recorder_) recorder_->shutdown();
     clearSpeakerMeters();
 }
@@ -802,6 +813,7 @@ void DirectorDock::setupRoomBar() {
     connect(returnFeedCheck_, &QCheckBox::toggled, [this](bool checked) {
         if (vdoBridge_) vdoBridge_->setReturnFeedEnabled(checked);
         QSettings("VDO.Ninja", "Studio").setValue("returnFeedEnabled", checked);
+        updateFeedbackDetector();
     });
     roomLayout->addWidget(returnFeedCheck_);
     roomLayout->addWidget(sceneSelectorSpin);
@@ -1008,6 +1020,7 @@ void DirectorDock::onStartRoom() {
             updatePreview();
             refreshRoomTable();
             refreshTallies();
+            updateFeedbackDetector();
             // vdo.output sources made before the room started have no URL yet.
             vdoninja_output_sources_refresh();
         }
@@ -1040,6 +1053,7 @@ void DirectorDock::onDisconnect() {
 
     // Stop every ISO recording so the files are finalized before the room goes.
     stopAllIso();
+    updateFeedbackDetector();
     // Drop stale guest rows so the next room starts clean.
     guests.clear();
     onAirIds_.clear();
@@ -1153,6 +1167,7 @@ void DirectorDock::onTerminateRoom() {
     if (vdoBridge_ && vdoBridge_->isDirectorActive()) {
         vdoBridge_->stopDirector();
     }
+    updateFeedbackDetector();
     stopAllIso();
     guests.clear();
     onAirIds_.clear();
@@ -2135,6 +2150,49 @@ void DirectorDock::stopAllIso() {
     if (recorder_) recorder_->stopAll();
 }
 
+void DirectorDock::updateFeedbackDetector() {
+    if (!feedbackDetector_) return;
+    const bool feedOn = talkbackActive_ ||
+                        (returnFeedCheck_ && returnFeedCheck_->isChecked());
+    const bool shouldWatch = feedOn && vdoBridge_ && vdoBridge_->isDirectorActive();
+    if (!shouldWatch) {
+        if (feedbackTimer_) feedbackTimer_->stop();
+        feedbackDetector_->stop();
+        return;
+    }
+    if (!feedbackDetector_->isRunning() && !feedbackDetector_->start()) {
+        if (feedbackTimer_) feedbackTimer_->stop();
+        return;
+    }
+    if (feedbackTimer_) feedbackTimer_->start();
+}
+
+void DirectorDock::onFeedbackTick() {
+    if (!feedbackDetector_ || !feedbackDetector_->isRunning()) return;
+    uint32_t hz = 0;
+    float peakDb = 0.0f;
+    float riseDb = 0.0f;
+    if (feedbackDetector_->poll(hz, peakDb, riseDb)) {
+        onFeedbackDetected(hz, peakDb, riseDb);
+    }
+}
+
+void DirectorDock::onFeedbackDetected(uint32_t hz, float peakDb, float riseDb) {
+    blog(LOG_WARNING,
+         "[FeedbackDetector] feedback detected at %u Hz (peak %.1f dBFS, rise %.1f dB): "
+         "Return Feed turned off",
+         hz, peakDb, riseDb);
+    // A trigger also cancels a held talkback so the release does not restore it.
+    talkbackActive_ = false;
+    if (returnFeedCheck_ && returnFeedCheck_->isChecked()) {
+        returnFeedCheck_->setChecked(false);
+    } else if (vdoBridge_ && vdoBridge_->isDirectorActive()) {
+        vdoBridge_->setReturnFeedEnabled(false);
+    }
+    updateFeedbackDetector();
+    showBanner(tr("Feedback detected (%1 Hz): Return Feed turned off").arg(hz));
+}
+
 QStringList DirectorDock::collectPreflightIssues() const {
     QStringList issues;
     const bool running = vdoBridge_ && vdoBridge_->isDirectorActive();
@@ -2164,6 +2222,10 @@ QStringList DirectorDock::collectPreflightIssues() const {
     }
     if (returnFeedCheck_ && returnFeedCheck_->isChecked()) {
         issues << tr("Return Feed is on. Use headphones to prevent feedback.");
+        if (vdo_guest_source_manager.anyGuestSourceMonitorOnly()) {
+            issues << tr("Return Feed is on while a guest source is set to Listen (OBS Monitor Only). "
+                      "Use headphones or turn Listen off to prevent feedback.");
+        }
     }
     if (!obs_frontend_streaming_active() && !obs_frontend_recording_active()) {
         issues << tr("OBS is not streaming or recording.");

@@ -56,6 +56,7 @@ add_library(vdoninja-studio MODULE
     src/core/VdoBridge.cpp
     src/core/LocalBridgeServer.cpp
     src/core/GuestRecorder.cpp
+    src/core/FeedbackDetector.cpp
     src/ui/DirectorDock.cpp
     src/ui/DirectorPreview.cpp
     src/ui/GuestWall.cpp

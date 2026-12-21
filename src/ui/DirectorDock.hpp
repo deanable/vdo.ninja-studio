@@ -38,6 +38,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
 #include <QtCore/QTimer>
 #include <QtCore/QStringList>
 #include <atomic>
+#include <cstdint>
 #include <memory>
 #include <vector>
 #include <string>
@@ -46,6 +47,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
 
 class QPlainTextEdit;
 class GuestRecorder;
+class FeedbackDetector;
 
 #include "sources/VdoGuestSource.hpp"
 
@@ -156,6 +158,10 @@ private:
     std::unique_ptr<GuestRecorder> recorder_;
     QTimer* isoTimer_ = nullptr;
 
+    // Return Feed feedback guard: watches the OBS program mix for howling
+    std::unique_ptr<FeedbackDetector> feedbackDetector_;
+    QTimer* feedbackTimer_ = nullptr;
+
     // Layout preview thumbnails (mixer layouts 1-8 and the auto layout)
     QWidget* layoutBar_ = nullptr;
     class QButtonGroup* layoutGroup_ = nullptr;
@@ -215,6 +221,9 @@ private:
     QStringList collectPreflightIssues() const;
     void toggleIsoForGuest(const std::string& streamId);
     void stopAllIso();
+    void updateFeedbackDetector();
+    void onFeedbackTick();
+    void onFeedbackDetected(uint32_t hz, float peakDb, float riseDb);
 
 private slots:
     void onConnect();

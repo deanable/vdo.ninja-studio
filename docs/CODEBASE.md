@@ -428,6 +428,50 @@ Loopback HTTP server that wraps the Director page in an iframe.
 
 ---
 
+## `src/core/FeedbackDetector.hpp` / `.cpp`
+
+Feedback guard for Return Feed (1.0.31). Watches the OBS program mix (mix
+index 0, Track 1) with `obs_add_raw_audio_callback(...)` converted to mono
+float at the OBS sample rate. The audio callback only copies samples into a
+lock-free ring buffer (`writeIndex_` atomic, 16384 samples). `poll()` runs on
+the OBS UI thread from `feedbackTimer_` (100 ms), fills 2048-sample frames and
+runs an in-place radix-2 FFT with a Hann window.
+
+A frame is a tone candidate when the strongest bin between 200 Hz and 5000 Hz
+is at least `kMinStartDb` (-42 dBFS) and at least `kMinTonality` (6x) above the
+average of the 30 surrounding bins (peak +-3 bins excluded). The candidate
+keeps counting while the next frame stays within 4 % (minimum 50 Hz) of the
+tone and records the peak level. It triggers when the candidate has at least
+`kMinFrames` (6) frames, grew by at least `kMinRiseDb` (6 dB) since its first
+frame, the current frame is at least `kTriggerDb` (-24 dBFS), and the level
+did not fall more than 3 dB below the candidate peak.
+
+All tuning constants are at the top of `FeedbackDetector.cpp`:
+
+- `kMixIndex` (0), `kFrameSize` (2048), `kRingSize` (16384)
+- `kBackgroundBins` (30), `kPeakGuardBins` (3)
+- `kMinHz` (200), `kMaxHz` (5000)
+- `kMinStartDb` (-42), `kTriggerDb` (-24), `kMinRiseDb` (6)
+- `kMinFrames` (6), `kMinTonality` (6)
+- `kFreqTolerancePct` (4), `kMinFreqToleranceHz` (50)
+
+Methods:
+
+- `start()`: connects the raw audio callback on mix 0. Returns false and logs
+  a warning when `obs_get_audio()` is null. Resets the ring buffer and
+  candidate state. Logs `[FeedbackDetector] watching OBS program audio at
+  <rate> Hz` at debug level.
+- `stop()`: disconnects the raw audio callback.
+- `isRunning()`: true while connected.
+- `poll(outHz, outPeakDb, outRiseDb)`: drains buffered samples, analyzes
+  complete frames, returns true once on a trigger and fills the frequency,
+  peak level and rise.
+
+The audio callback never locks or allocates. If the UI thread stalls for more
+than about 340 ms, the oldest samples are skipped.
+
+---
+
 ## `src/core/VdoUrlBuilder.hpp` (221 lines, header only)
 
 Namespace `vdoUrl`. Pure inline functions, no state.
@@ -626,6 +670,8 @@ Local OBS audio and tally helpers (1.0.27):
   `MONITOR_ONLY` or `NONE`.
 - `clearOtherGuestMonitors(keepStreamId)`: turns `MONITOR_ONLY` off on every
   other guest source (matches video or audio stream ID).
+- `anyGuestSourceMonitorOnly()`: true when any guest source has OBS monitoring
+  set to `MONITOR_ONLY` (the Listen button or the OBS mixer).
 - `isGuestSourceInScene(streamId, scene)`: `obs_scene_find_source_recursive`
   with the parent source name.
 
@@ -948,9 +994,11 @@ The guest page has a second row (`showRow`) above the layout row:
 - `onOpenGuestAudio()` opens a modal dialog with one row per room guest:
   **Volume** (slider 0-100 %, calls `VdoGuestSourceManager::setGuestSourceVolumePercent`),
   **Local mute** (`setGuestSourceMuted`) and **Listen**
-  (`clearOtherGuestMonitors` then `setGuestSourceMonitorOnly`). Controls are
-  disabled when the guest has no OBS guest source. Values come from
-  `getGuestSourceAudioState`.
+  (`clearOtherGuestMonitors` then `setGuestSourceMonitorOnly`). Listen is
+  guarded to one guest at a time: turning it on for one row clears Monitor Only
+  on the others, but their buttons keep the state from when the dialog opened.
+  All three controls are disabled when the guest has no OBS guest source.
+  Values come from `getGuestSourceAudioState`.
 - Active speaker: `activeSpeakerCheck_` (QSettings `activeSpeaker`, default
   false) and `speakerTimer_` (300 ms, `onSpeakerTick()`). A volmeter
   (`obs_volmeter_create(OBS_FADER_LOG)`, callback `speakerMeterCallback`) is
@@ -960,10 +1008,20 @@ The guest page has a second row (`showRow`) above the layout row:
   only when the room state's `isFeatured` differs and not more than once per
   3 seconds (`speakerToggledAt_`). `clearSpeakerMeters()` detaches and destroys
   all meters on toggle off, disconnect, terminate and in the destructor.
+- Feedback guard: `feedbackDetector_` and `feedbackTimer_` (100 ms,
+  `onFeedbackTick()`). `updateFeedbackDetector()` runs the detector while
+  Return Feed is on (checkbox or held talkback) and the room is active.
+  `onFeedbackDetected()` logs `[FeedbackDetector] feedback detected ... Return
+  Feed turned off`, clears `talkbackActive_`, unchecks Return Feed (or calls
+  `setReturnFeedEnabled(false)` for talkback only), stops the detector and
+  shows the banner `Feedback detected (<hz> Hz): Return Feed turned off`. It is
+  called from the Return Feed checkbox, talkback, `onStartRoom()`,
+  `onDisconnect()`, `onTerminateRoom()` and the destructor stops the detector.
 - Preflight: `collectPreflightIssues()` returns room not running, muted or
   blinded guests, guests not in `onAirIds_`, guests with health `Poor`,
-  password missing (password field empty or hidden), Return Feed on, and OBS
-  not streaming or recording. The **Check...** button shows the list in a
+  password missing (password field empty or hidden), Return Feed on, Return Feed
+  on while `anyGuestSourceMonitorOnly()` is true (a local feedback path), and
+  OBS not streaming or recording. The **Check...** button shows the list in a
   `QMessageBox`.
 - Live alerts: `updateLiveAlerts()` writes "Poor connection: <names>" to
   `alertLabel_` in the view row. The state callback compares the new health

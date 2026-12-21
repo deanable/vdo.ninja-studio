@@ -18,6 +18,7 @@ Search the log for:
 - `VdoOutputSource:` — output feed URL changes
 - `[RoomStateManager]` — guest joins, leaves and state changes
 - `[VdoBridge]` — director page and remote API messages
+- `[FeedbackDetector]` — Return Feed feedback guard
 
 Password and API key values are masked as `***` in logged URLs.
 
@@ -121,9 +122,17 @@ is red when in the output or program scene, otherwise off.
 ### Guest audio controls are disabled
 
 **Guest audio...** acts on OBS guest sources (the `Guest Video Feed` source in a
-scene), not on VDO.Ninja. Add the guest feed to a scene first. **Listen** sets
-OBS monitoring to Monitor Only; select an audio monitoring device in OBS
-Settings > Audio first.
+scene), not on VDO.Ninja. Add the guest feed to a scene first. A guest without
+an OBS guest source keeps Volume, Local mute and Listen disabled.
+
+**Listen** sets OBS monitoring to Monitor Only and is guarded to one guest at a
+time: turning Listen on for guest B turns Monitor Only off on every other guest
+source. The dialog is a snapshot from when it opened, so the other rows still
+show Listen as on until you close and reopen it. Select an audio monitoring
+device in OBS Settings > Audio first. Monitoring only changes OBS output, and
+the guest is still heard in the show mix. If Return Feed is on while any guest
+source is set to Monitor Only, **Check...** adds a warning because that is a
+common local feedback path.
 
 ### Active speaker does not highlight the guest
 
@@ -131,6 +140,21 @@ Active speaker uses the audio of the OBS guest sources and the VDO.Ninja
 highlight (`soloVideo` toggle). It needs guest sources in a scene, and it only
 toggles when the polled `featured` state differs and not more than once per
 3 seconds. It is best effort.
+
+### Return Feed turns itself off
+
+The feedback guard watched the OBS program mix (Track 1) and found a growing
+narrow-band tone (howling). The banner names the tone frequency, and the log
+has:
+
+- `[FeedbackDetector] feedback detected at <Hz> Hz (peak <dB> dBFS, rise <dB> dB): Return Feed turned off`
+
+Return Feed is turned off and held talkback is cancelled. Fix the loop (use
+headphones, lower or mute the speakers) before you turn Return Feed on again.
+The detector only runs while Return Feed is on. It is a best-effort guard:
+sustained tones or music can trigger it. Tune it with the constants at the top
+of `src/core/FeedbackDetector.cpp` (tone range, minimum level, rise, stable
+frames, tonality and frequency tolerance).
 
 ### ISO recording does not start or files are missing
 
@@ -165,7 +189,7 @@ the `InstallDelete` and `UninstallDelete` entries remove them.
 
 ## Known issues in the code
 
-These are recorded as found while documenting. They were last reviewed against 1.0.20.
+These are recorded as found while documenting. They were last reviewed against 1.0.32.
 
 1. **`guestOnAirToggled` is unused.**
    The details table no longer has an On/Air button: scene membership is

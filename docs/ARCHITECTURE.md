@@ -407,6 +407,19 @@ thread: they only call `obs_output_stop`. A 100 ms UI timer calls `poll()` to
 release each output and close its file after OBS reports that it has stopped.
 `shutdown()` is the only blocking stop and runs on unload.
 
+## 9.3 Return Feed feedback guard (1.0.31)
+
+While Return Feed is on (or talkback is held) and the room runs, the dock runs
+`FeedbackDetector` on the OBS program mix (mix index 0, Track 1). It taps the
+mix with `obs_add_raw_audio_callback` (mono float), buffers samples in a
+lock-free ring buffer and runs a 2048-point FFT every 100 ms on the UI thread.
+A trigger is a narrow-band tone between 200 Hz and 5000 Hz that holds its
+frequency for 6 frames (about 0.25 s), is at least 6 dB louder than its first
+frame and reaches -24 dBFS. On a trigger the dock logs `[FeedbackDetector]`,
+turns Return Feed off (checkbox and bridge, and cancels a held talkback) and
+shows a banner. The tuning constants are at the top of
+`src/core/FeedbackDetector.cpp`.
+
 ## 10. Logging
 
 All logs use `blog(...)` and go to the normal OBS log file.
@@ -414,6 +427,7 @@ Common prefixes:
 
 - `[RoomStateManager]`
 - `[VdoBridge]`
+- `[FeedbackDetector]`
 - `VdoGuestSource:`
 - `VdoOutputSource:`
 
