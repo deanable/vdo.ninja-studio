@@ -119,8 +119,10 @@ private:
     std::unordered_map<std::string, qint64> leftAtMs_;
     std::string lastRemovedId_;
     std::string lastRemovedLabel_;
-    // Lower value: hide page, settings file
+    // Hide Director page and chat send
     QCheckBox* hidePageCheck_ = nullptr;
+    QLineEdit* chatEdit_ = nullptr;
+    QCheckBox* chatToGuestCheck_ = nullptr;
 
     // Layout preview thumbnails (mixer layouts 1-8 and the auto layout)
     QWidget* layoutBar_ = nullptr;
@@ -169,11 +171,9 @@ private:
     std::vector<std::string> selectedGuestIds() const;
     void applyLayoutForCount();
     void refreshShowCombos();
-    void saveShow(const QString& group, QComboBox* combo, bool full);
+    void saveShow(const QString& group, QComboBox* combo);
     void loadShow(const QString& group, QComboBox* combo, bool full);
     void onUndoRemove();
-    void onSaveSettingsFile();
-    void onLoadSettingsFile();
 
 private slots:
     void onConnect();
@@ -196,6 +196,7 @@ private slots:
     void onRemoveSelected();
     void onMuteSelected();
     void onMuteAll(bool mute);
+    void onSendChat();
     void onGuestOnAirToggled(const std::string& streamId, bool onAir);
 
     // Signal handlers for when RoomStateManager/VdoBridge events occur

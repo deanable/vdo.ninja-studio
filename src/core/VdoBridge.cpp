@@ -134,7 +134,7 @@ std::string VdoBridge::buildDirectorUrl(const DirectorConfig& config, const std:
     // parameter that works on director pages too, since the director receives
     // incoming guest streams. Note: &noaudio disables audio playback (hearing),
     // not mic capture. To disable mic capture, use &audiodevice=0 instead.
-    if (config.returnFeedEnabled || returnFeedEnabled_) {
+    if (config.returnFeedEnabled) {
         url += "&noaudio";
     }
     return url;
@@ -255,24 +255,22 @@ void VdoBridge::setPreviewVisible(bool visible) {
 }
 
 void VdoBridge::setReturnFeedEnabled(bool enabled) {
-    returnFeedEnabled_ = enabled;
-    DirectorConfig cfg = currentConfig_;
-    cfg.returnFeedEnabled = enabled;
-    std::string url = buildDirectorUrl(cfg, bridgeApiKey_);
-    // Update the director source settings to use the new URL.
-    if (directorSource_) {
-        obs_data_t* settings = obs_data_create();
-        obs_data_set_string(settings, "url", url.c_str());
-        obs_source_update(directorSource_, settings);
-        obs_data_release(settings);
+    if (currentConfig_.returnFeedEnabled == enabled) {
+        return;
     }
-    // OBS's native audio routing (reroute_audio=true set on the director source
-    // in startDirector) already routes director source audio into OBS's audio
-    // mixer. No separate obs_source_add_audio_capture_callback is needed: that
-    // API captures audio for monitoring/processing, it does not feed audio to
-    // the mixer. Return Feed relies on this native routing plus &noaudio in the
-    // URL to prevent local mic capture (feedback prevention).
+    currentConfig_.returnFeedEnabled = enabled;
     blog(LOG_INFO, "[VdoBridge] Return Feed %s", enabled ? "enabled" : "disabled");
+    if (!directorSource_) {
+        return;
+    }
+    // Reload the director URL with or without &noaudio. OBS native audio
+    // routing (reroute_audio=true in startDirector) sends the page audio to
+    // the OBS mixer; &noaudio only stops local feedback.
+    const std::string url = buildDirectorUrl(currentConfig_, bridgeApiKey_);
+    obs_data_t* settings = obs_data_create();
+    obs_data_set_string(settings, "url", url.c_str());
+    obs_source_update(directorSource_, settings);
+    obs_data_release(settings);
 }
 
 void VdoBridge::sendApiCommand(const std::string& action,
@@ -514,6 +512,22 @@ void VdoBridge::sendBitrateCommand(const std::string& target, int bitrateKbps) {
 
     sendApiCommand("bitrate", "null", std::to_string(bitrateKbps));
     blog(LOG_DEBUG, "[VdoBridge] sendBitrateCommand: room-wide bitrate=%d", bitrateKbps);
+}
+
+void VdoBridge::sendChatCommand(const std::string& message) {
+    if (message.empty()) {
+        blog(LOG_WARNING, "[VdoBridge] sendChatCommand: empty message");
+        return;
+    }
+    sendApiCommand("sendChat", "null", message);
+}
+
+void VdoBridge::sendDirectorChatCommand(const std::string& target, const std::string& message) {
+    if (target.empty() || message.empty()) {
+        blog(LOG_WARNING, "[VdoBridge] sendDirectorChatCommand: empty target or message");
+        return;
+    }
+    sendApiCommand("sendDirectorChat", target, message);
 }
 
 void VdoBridge::sendSceneStateCommand(bool visibility) {

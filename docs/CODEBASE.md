@@ -782,7 +782,7 @@ name (or "(unnamed)"), status "Active" and a Terminate button wired to
 
 The guest page has a second row (`showRow`) above the layout row:
 
-- `rundownCombo_` / `presetCombo_` (editable). `saveShow(group, combo, full)`
+- `rundownCombo_` / `presetCombo_` (editable). `saveShow(group, combo)`
   stores guests by label (slot, muted, blinded, onAir) plus scene and layout
   under `QSettings` groups `rundowns` and `presets`. `loadShow` matches guests
   by label (stream IDs change on reconnect), applies slots always, and applies
@@ -801,18 +801,15 @@ The guest page has a second row (`showRow`) above the layout row:
   60 seconds shows a reconnect banner.
 - `showBanner(text)`: writes to `bannerLabel_`.
 
-### Lower value tools (1.0.23)
+### Hide Director page and chat send
 
 - `hidePageCheck_` ("Hide Director page", QSettings key `hideDirectorPage`, default
   true): in `updatePreview()` the Director page view is skipped while it is checked.
   Controls still work; the Director page keeps its hidden CSS.
-- Chat is not in the dock. The polling API has no incoming chat. The docs give
-  incoming chat only through the iframe API (`gotChat` postMessage), and this
-  bridge uses the remote API, not an iframe. `sendChat` and `sendDirectorChat`
-  exist in the remote API, but without incoming chat the panel was removed.
-- Settings file: `onSaveSettingsFile()` / `onLoadSettingsFile()` write and read a JSON
-  file (server, room, password in plain text, scene, bitrate, toggles). They call
-  `loadSettings()` and `updatePreview()` after load.
+- Chat: `chatEdit_`, `chatToGuestCheck_`, `onSendChat()`. It calls
+  `VdoBridge::sendChatCommand` (all guests) or `VdoBridge::sendDirectorChatCommand`
+  (first selected guest). The polling API has no incoming chat, so only sending is
+  shown. Settings persist in QSettings; there is no settings file.
 
 ### State display helpers
 

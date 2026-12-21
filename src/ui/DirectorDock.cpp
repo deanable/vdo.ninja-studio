@@ -46,11 +46,6 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
 #include <QtGui/QShortcut>
 #include <QtCore/QDateTime>
 #include <QtCore/QVariant>
-#include <QtCore/QJsonDocument>
-#include <QtCore/QJsonObject>
-#include <QtCore/QFile>
-#include <QtCore/QTextStream>
-#include <QtWidgets/QFileDialog>
 
 namespace {
 
@@ -289,14 +284,19 @@ DirectorDock::DirectorDock(QWidget* parent) : QWidget(parent),
     undoButton_->setEnabled(false);
     undoButton_->setToolTip(QObject::tr("Put the last removed guest back in the output (10 seconds)."));
     showRow->addWidget(undoButton_);
-    auto* saveSettingsFile = new QPushButton(QObject::tr("Save settings"), guestPage);
-    auto* loadSettingsFile = new QPushButton(QObject::tr("Load settings"), guestPage);
-    saveSettingsFile->setToolTip(QObject::tr("Save room, scene, bitrate and toggles to a JSON file."));
-    loadSettingsFile->setToolTip(QObject::tr("Load dock settings from a JSON file."));
-    showRow->addWidget(saveSettingsFile);
-    showRow->addWidget(loadSettingsFile);
-    connect(saveSettingsFile, &QPushButton::clicked, this, &DirectorDock::onSaveSettingsFile);
-    connect(loadSettingsFile, &QPushButton::clicked, this, &DirectorDock::onLoadSettingsFile);
+    // Chat send only: the polling API has no incoming chat.
+    showRow->addWidget(new QLabel(QObject::tr("Chat:"), guestPage));
+    chatEdit_ = new QLineEdit(guestPage);
+    chatEdit_->setPlaceholderText(QObject::tr("Message to send..."));
+    chatEdit_->setToolTip(QObject::tr("Send a chat message. Incoming chat is not shown: the API has no incoming chat."));
+    showRow->addWidget(chatEdit_);
+    chatToGuestCheck_ = new QCheckBox(QObject::tr("To selected guest"), guestPage);
+    chatToGuestCheck_->setToolTip(QObject::tr("Send as a director chat overlay to the first selected guest. Off sends to everyone."));
+    showRow->addWidget(chatToGuestCheck_);
+    auto* chatSendButton = new QPushButton(QObject::tr("Send"), guestPage);
+    showRow->addWidget(chatSendButton);
+    connect(chatSendButton, &QPushButton::clicked, this, &DirectorDock::onSendChat);
+    connect(chatEdit_, &QLineEdit::returnPressed, this, &DirectorDock::onSendChat);
     bannerLabel_ = new QLabel(guestPage);
     bannerLabel_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     showRow->addWidget(bannerLabel_, 1);
@@ -311,9 +311,10 @@ DirectorDock::DirectorDock(QWidget* parent) : QWidget(parent),
     connect(muteAll, &QPushButton::toggled, this, &DirectorDock::onMuteAll);
     connect(undoButton_, &QPushButton::clicked, this, &DirectorDock::onUndoRemove);
     connect(talkbackButton_, &QPushButton::pressed, this, [this]() {
+        if (!vdoBridge_ || !vdoBridge_->isDirectorActive()) return;
         talkbackActive_ = true;
-        talkbackWasOn_ = returnFeedCheck_ ? returnFeedCheck_->isChecked() : false;
-        if (vdoBridge_ && vdoBridge_->isDirectorActive()) vdoBridge_->setReturnFeedEnabled(true);
+        talkbackWasOn_ = returnFeedCheck_ && returnFeedCheck_->isChecked();
+        vdoBridge_->setReturnFeedEnabled(true);
         showBanner(QObject::tr("Talkback on: program audio to all guests"));
     });
     connect(talkbackButton_, &QPushButton::released, this, [this]() {
@@ -629,7 +630,7 @@ void DirectorDock::setupRoomBar() {
     autoAddToOutputCheck_->setObjectName("autoAddToOutputCheck");
     QSettings settings("VDO.Ninja", "Studio");
     autoAddToOutputCheck_->setChecked(settings.value("autoAddToOutput", false).toBool());
-        connect(autoAddToOutputCheck_, &QCheckBox::toggled, [this](bool checked) {
+    connect(autoAddToOutputCheck_, &QCheckBox::toggled, [this](bool checked) {
         QSettings("VDO.Ninja", "Studio").setValue("autoAddToOutput", checked);
     });
     roomLayout->addWidget(autoAddToOutputCheck_);
@@ -638,8 +639,7 @@ void DirectorDock::setupRoomBar() {
     returnFeedCheck_ = new QCheckBox(QObject::tr("Return Feed"), roomContainer);
     returnFeedCheck_->setToolTip(QObject::tr("When enabled, sends OBS program audio to all guests. Use headphones to prevent feedback."));
     returnFeedCheck_->setObjectName("returnFeedCheck");
-    QSettings rfSettings("VDO.Ninja", "Studio");
-    returnFeedCheck_->setChecked(rfSettings.value("returnFeedEnabled", false).toBool());
+    returnFeedCheck_->setChecked(settings.value("returnFeedEnabled", false).toBool());
     connect(returnFeedCheck_, &QCheckBox::toggled, [this](bool checked) {
         if (vdoBridge_) vdoBridge_->setReturnFeedEnabled(checked);
         QSettings("VDO.Ninja", "Studio").setValue("returnFeedEnabled", checked);
@@ -834,14 +834,11 @@ void DirectorDock::onStartRoom() {
         // Get server URL from settings or combo box
         QSettings settings("VDO.Ninja", "Studio");
         QString serverUrl = settings.value("serverUrl", "https://vdo.ninja").toString();
-                config.customHostUrl = serverUrl.toStdString();
-        config.returnFeedEnabled = returnFeedCheck_ ? returnFeedCheck_->isChecked() : false;
+        config.customHostUrl = serverUrl.toStdString();
+        // startDirector builds the URL from this value; no extra update is needed.
+        config.returnFeedEnabled = returnFeedCheck_ && returnFeedCheck_->isChecked();
 
         if (vdoBridge_->startDirector(config)) {
-            // Apply Return Feed state to the bridge
-            if (returnFeedCheck_) {
-                vdoBridge_->setReturnFeedEnabled(returnFeedCheck_->isChecked());
-            }
             roomStarted = true;
             disconnectButton->setEnabled(true);
             startButton->setEnabled(false);
@@ -885,6 +882,8 @@ void DirectorDock::onDisconnect() {
     guests.clear();
     onAirIds_.clear();
     lastRemovedId_.clear();
+    if (undoTimer_) undoTimer_->stop();
+    if (undoButton_) undoButton_->setEnabled(false);
     if (guestTable) guestTable->setRowCount(0);
     showBanner(QString());
 
@@ -989,6 +988,8 @@ void DirectorDock::onTerminateRoom() {
     guests.clear();
     onAirIds_.clear();
     lastRemovedId_.clear();
+    if (undoTimer_) undoTimer_->stop();
+    if (undoButton_) undoButton_->setEnabled(false);
     if (guestTable) guestTable->setRowCount(0);
     if (bitrateBar) bitrateBar->setEnabled(false);
     if (layoutBar_) layoutBar_->setEnabled(false);
@@ -1258,7 +1259,8 @@ void DirectorDock::onGuestJoined(const std::string& streamId, const std::string&
             wall_->setOnAir(streamId, true);
         }
         // Show toast notification
-        QLabel* toast = new QLabel(QString::fromStdString("Guest " + (data.label.empty() ? streamId : data.label) + " auto-added to output scene"), this);
+        QLabel* toast = new QLabel(QObject::tr("Guest %1 auto-added to output scene")
+            .arg(QString::fromStdString(data.label)), this);
         toast->setAlignment(Qt::AlignCenter);
         toast->setStyleSheet(QStringLiteral("background-color: rgba(0, 150, 255, 200); color: white; padding: 6px 12px; border-radius: 4px; font-size: 11px;"));
         toast->setWindowFlags(Qt::ToolTip | Qt::FramelessWindowHint);
@@ -1294,7 +1296,12 @@ void DirectorDock::onGuestLeft(const std::string& streamId) {
         showBanner(QObject::tr("%1 left").arg(QString::fromStdString(label)));
     }
     setGuestOnAir(streamId, false);
-    leftAtMs_[label] = QDateTime::currentMSecsSinceEpoch();
+    // Remember the leave time for the reconnect banner; drop old entries.
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    for (auto it = leftAtMs_.begin(); it != leftAtMs_.end();) {
+        if (now - it->second > 60000) it = leftAtMs_.erase(it); else ++it;
+    }
+    leftAtMs_[label] = now;
     removeGuestRow(streamId);
     if (wall_) {
         wall_->removeGuest(streamId);
@@ -1481,16 +1488,18 @@ void DirectorDock::refreshShowCombos() {
     QSettings settings("VDO.Ninja", "Studio");
     auto fill = [&settings](QComboBox* combo, const QString& group) {
         if (!combo) return;
+        const QString current = combo->currentText();
         combo->clear();
         settings.beginGroup(group);
-        for (const QString& name : settings.childGroups()) combo->addItem(name);
+        combo->addItems(settings.childGroups());
         settings.endGroup();
+        if (!current.isEmpty()) combo->setCurrentText(current);
     };
     fill(rundownCombo_, QStringLiteral("rundowns"));
     fill(presetCombo_, QStringLiteral("presets"));
 }
 
-void DirectorDock::saveShow(const QString& group, QComboBox* combo, bool full) {
+void DirectorDock::saveShow(const QString& group, QComboBox* combo) {
     if (!combo || combo->currentText().trimmed().isEmpty() || !roomStateManager_) return;
     const QString name = combo->currentText().trimmed();
     QVariantList list;
@@ -1512,7 +1521,6 @@ void DirectorDock::saveShow(const QString& group, QComboBox* combo, bool full) {
     settings.endGroup();
     refreshShowCombos();
     showBanner(QObject::tr("Saved %1 %2").arg(group.left(group.size() - 1), name));
-    (void)full;
 }
 
 void DirectorDock::loadShow(const QString& group, QComboBox* combo, bool full) {
@@ -1520,12 +1528,17 @@ void DirectorDock::loadShow(const QString& group, QComboBox* combo, bool full) {
     const QString name = combo->currentText().trimmed();
     QSettings settings("VDO.Ninja", "Studio");
     settings.beginGroup(group);
+    const bool found = settings.contains(name + QStringLiteral("/scene"));
     const QVariantList list = settings.value(name + QStringLiteral("/guests")).toList();
     const int scene = settings.value(name + QStringLiteral("/scene"), 1).toInt();
     const int layout = settings.value(name + QStringLiteral("/layout"), 0).toInt();
     settings.endGroup();
+    if (!found) {
+        showBanner(QObject::tr("No saved %1 %2").arg(group.left(group.size() - 1), name));
+        return;
+    }
     if (sceneSelectorSpin) sceneSelectorSpin->setValue(scene);
-    vdoBridge_->sendLayoutCommand(layout);
+    if (vdoBridge_->isDirectorActive()) vdoBridge_->sendLayoutCommand(layout);
     if (layoutGroup_ && layoutGroup_->button(layout)) layoutGroup_->button(layout)->setChecked(true);
     // Match saved guests by label: stream IDs change on reconnect.
     const auto all = roomStateManager_->getAllGuests();
@@ -1550,9 +1563,9 @@ void DirectorDock::loadShow(const QString& group, QComboBox* combo, bool full) {
     showBanner(QObject::tr("Loaded %1 %2").arg(group.left(group.size() - 1), name));
 }
 
-void DirectorDock::onSaveRundown() { saveShow(QStringLiteral("rundowns"), rundownCombo_, true); }
+void DirectorDock::onSaveRundown() { saveShow(QStringLiteral("rundowns"), rundownCombo_); }
 void DirectorDock::onLoadRundown() { loadShow(QStringLiteral("rundowns"), rundownCombo_, true); }
-void DirectorDock::onSavePreset() { saveShow(QStringLiteral("presets"), presetCombo_, false); }
+void DirectorDock::onSavePreset() { saveShow(QStringLiteral("presets"), presetCombo_); }
 void DirectorDock::onLoadPreset() { loadShow(QStringLiteral("presets"), presetCombo_, false); }
 
 void DirectorDock::onAddSelected() {
@@ -1603,63 +1616,26 @@ void DirectorDock::onUndoRemove() {
     if (undoButton_) undoButton_->setEnabled(false);
 }
 
-// ===== Lower value: settings file =====
-
-void DirectorDock::onSaveSettingsFile() {
-    const QString path = QFileDialog::getSaveFileName(this, QObject::tr("Save dock settings"),
-        QStringLiteral("vdoninja-settings.json"), QObject::tr("JSON (*.json)"));
-    if (path.isEmpty()) return;
-    QJsonObject o;
-    o[QStringLiteral("serverUrl")] = QSettings("VDO.Ninja", "Studio").value("serverUrl", "https://vdo.ninja").toString();
-    o[QStringLiteral("roomName")] = roomNameEdit ? roomNameEdit->text() : QString();
-    // The file holds the room password in plain text. Keep it safe.
-    o[QStringLiteral("roomPassword")] = roomPasswordEdit ? roomPasswordEdit->text() : QString();
-    o[QStringLiteral("programScene")] = sceneSelectorSpin ? sceneSelectorSpin->value() : 1;
-    o[QStringLiteral("autoAddToOutput")] = autoAddToOutputCheck_ ? autoAddToOutputCheck_->isChecked() : false;
-    o[QStringLiteral("returnFeedEnabled")] = returnFeedCheck_ ? returnFeedCheck_->isChecked() : false;
-    o[QStringLiteral("autoLayout")] = autoLayoutCheck_ ? autoLayoutCheck_->isChecked() : false;
-    o[QStringLiteral("showVideo")] = showVideoCheck_ ? showVideoCheck_->isChecked() : true;
-    o[QStringLiteral("hideDirectorPage")] = hidePageCheck_ ? hidePageCheck_->isChecked() : true;
-    o[QStringLiteral("roomBitrate")] = roomBitrateSpin ? roomBitrateSpin->value() : 0;
-    QFile f(path);
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Text)) return;
-    QTextStream ts(&f);
-    ts << QJsonDocument(o).toJson(QJsonDocument::Indented);
-    showBanner(QObject::tr("Saved settings to %1").arg(path));
-}
-
-void DirectorDock::onLoadSettingsFile() {
-    const QString path = QFileDialog::getOpenFileName(this, QObject::tr("Load dock settings"),
-        QString(), QObject::tr("JSON (*.json)"));
-    if (path.isEmpty()) return;
-    QFile f(path);
-    if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) return;
-    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
-    if (!doc.isObject()) {
-        showBanner(QObject::tr("Settings file is not valid JSON"));
+void DirectorDock::onSendChat() {
+    const QString text = chatEdit_ ? chatEdit_->text().trimmed() : QString();
+    if (text.isEmpty() || !vdoBridge_) return;
+    if (!vdoBridge_->isDirectorActive()) {
+        showBanner(QObject::tr("Chat needs a running room"));
         return;
     }
-    const QJsonObject o = doc.object();
-    QSettings settings("VDO.Ninja", "Studio");
-    auto applyBool = [&settings, &o](const QString& key, QCheckBox* box) {
-        if (o.contains(key)) {
-            settings.setValue(key, o[key].toBool());
-            if (box) box->setChecked(o[key].toBool());
+    if (chatToGuestCheck_ && chatToGuestCheck_->isChecked()) {
+        const auto ids = selectedGuestIds();
+        if (ids.empty()) {
+            showBanner(QObject::tr("Select a guest row first"));
+            return;
         }
-    };
-    if (o.contains(QStringLiteral("serverUrl"))) settings.setValue("serverUrl", o[QStringLiteral("serverUrl")].toString());
-    if (o.contains(QStringLiteral("roomName")) && roomNameEdit) roomNameEdit->setText(o[QStringLiteral("roomName")].toString());
-    if (o.contains(QStringLiteral("roomPassword")) && roomPasswordEdit) roomPasswordEdit->setText(o[QStringLiteral("roomPassword")].toString());
-    if (o.contains(QStringLiteral("programScene")) && sceneSelectorSpin) sceneSelectorSpin->setValue(o[QStringLiteral("programScene")].toInt());
-    applyBool(QStringLiteral("autoAddToOutput"), autoAddToOutputCheck_);
-    applyBool(QStringLiteral("returnFeedEnabled"), returnFeedCheck_);
-    applyBool(QStringLiteral("autoLayout"), autoLayoutCheck_);
-    applyBool(QStringLiteral("showVideo"), showVideoCheck_);
-    applyBool(QStringLiteral("hideDirectorPage"), hidePageCheck_);
-    if (o.contains(QStringLiteral("roomBitrate")) && roomBitrateSpin) roomBitrateSpin->setValue(o[QStringLiteral("roomBitrate")].toInt());
-    loadSettings();
-    updatePreview();
-    showBanner(QObject::tr("Loaded settings from %1").arg(path));
+        vdoBridge_->sendDirectorChatCommand(ids.front(), text.toStdString());
+        showBanner(QObject::tr("Chat sent to selected guest"));
+    } else {
+        vdoBridge_->sendChatCommand(text.toStdString());
+        showBanner(QObject::tr("Chat sent to all guests"));
+    }
+    chatEdit_->clear();
 }
 
 void DirectorDock::updatePreview() {

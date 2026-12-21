@@ -15,7 +15,7 @@ The plugin adds:
 - **Room Output Feed**. It shows the same room mix. It has its own room,
   password, codec and bitrate settings.
 
-Current version: **1.0.24** (see `vdoninja-studio-installer.iss`,
+Current version: **1.0.26** (see `vdoninja-studio-installer.iss`,
 `data/vdoninja-studio.json`, `buildspec.json`).
 
 ### Auto-add guests to output
@@ -70,9 +70,10 @@ Per-guest sound is therefore mute only, plus Mute all. Talkback goes to all gues
 
 - **Hide Director page** — A checkbox in the view row hides the Director page picture.
   It is on by default. All controls still work while the page is hidden.
-- **Save settings / Load settings** — Save room, server, scene, bitrate and toggles
-  to a JSON file, and load them back. The file holds the room password in plain
-  text. Keep it safe.
+- **Chat send** — A chat box in the show bar. Enter or Send sends to all guests.
+  **To selected guest** sends a director chat overlay to the first selected row.
+  The polling API has no incoming chat, so guest replies are not shown.
+  Room, scene and toggles are saved in OBS settings; there is no settings file.
 
 ### Slot column in Director dock guest table
 

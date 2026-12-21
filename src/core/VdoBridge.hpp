@@ -94,11 +94,9 @@ public:
     /// @brief Enable or disable Return Feed (OBS program -> guests).
     /// When enabled, the Director URL gets &noaudio to prevent local mic
     /// capture, and OBS virtual audio routing is activated.
+    /// The URL is reloaded only when the state changes and the bridge is active.
     /// @param enabled true = Return Feed active
     void setReturnFeedEnabled(bool enabled);
-
-    /// @brief Check if Return Feed is currently enabled
-    bool isReturnFeedEnabled() const { return returnFeedEnabled_; }
 
 signals:
     /// Emitted just before the Director source is released.
@@ -166,6 +164,16 @@ public:
     /// @param bitrateKbps Bitrate limit in kbps; 0 removes the limit
     void sendBitrateCommand(const std::string& target, int bitrateKbps);
 
+    /// @brief Send a chat message to everyone in the room.
+    /// @param message Chat text (sent as the command value).
+    /// @note The API has no incoming chat; the dock shows sent messages only.
+    void sendChatCommand(const std::string& message);
+
+    /// @brief Send a director chat overlay to one guest.
+    /// @param target Guest stream ID.
+    /// @param message Chat text (shows on the guest screen for a few moments).
+    void sendDirectorChatCommand(const std::string& target, const std::string& message);
+
     /// @brief Send the room-wide tally/visibility state
     /// @param visibility true = live
     /// @note VDO.Ninja delivers tally through the per-guest "sceneState" message,
@@ -191,7 +199,6 @@ private:
 
     RoomStateManager* roomState_ = nullptr;   ///< Non-owning pointer to room state manager
     obs_source_t* directorSource_ = nullptr;  ///< Private browser_source for Director page
-    bool returnFeedEnabled_ = false;        ///< Return Feed toggle state
     std::string bridgeApiKey_;                ///< Unique API key for this bridge session
     DirectorConfig currentConfig_;            ///< Current Director configuration
     std::shared_ptr<HttpState> http_;         ///< Shared state for the HTTP workers
