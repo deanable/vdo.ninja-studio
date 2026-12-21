@@ -3,7 +3,7 @@
 
 [Setup]
 AppName=vdo.ninja Director
-AppVersion=1.0.26
+AppVersion=1.0.28
 AppId={{B3A7D1E4-5C9F-4E6B-A8C1-D0F2E3A4B5C6}}
 AppPublisher=Freebuff
 DefaultDirName={commonpf64}\obs-studio\obs-plugins\64bit

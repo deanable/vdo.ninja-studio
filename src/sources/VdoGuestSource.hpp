@@ -135,6 +135,47 @@ public:
     void forEachInstance(
         const std::function<void(const std::string& streamId, obs_source_t* browser)>& visit) const;
 
+    // ===== Local OBS audio control for one guest =====
+    //
+    // The VDO.Ninja API has no per-guest playback volume. These helpers act on
+    // the OBS guest source (the "Guest Video Feed" source the user put in a
+    // scene), so they change the OBS mixer, not the guest's microphone.
+
+    /// @brief Non-owning OBS source for a guest, or nullptr when it has no source.
+    /// @note valid until the OBS source is destroyed; use it right away.
+    obs_source_t* getGuestSource(const std::string& streamId) const;
+
+    /// @brief Audio state of the first OBS guest source for a guest.
+    struct GuestSourceAudioState {
+        bool found = false;       ///< True when an OBS guest source exists
+        float volumePercent = 100; ///< Linear volume as a percent (100 = 0 dB)
+        bool muted = false;       ///< OBS mute state
+        bool monitorOnly = false; ///< OBS monitoring set to Monitor Only
+    };
+
+    /// @brief Read volume, mute and monitor state for one guest (first source).
+    GuestSourceAudioState getGuestSourceAudioState(const std::string& streamId) const;
+
+    /// @brief Set the OBS volume of every guest source for this guest.
+    /// @param volumePercent 0-100 (linear, 100 = 0 dB)
+    /// @return true when at least one OBS guest source matched
+    bool setGuestSourceVolumePercent(const std::string& streamId, int volumePercent);
+
+    /// @brief Mute or unmute the OBS guest source (local mute only).
+    bool setGuestSourceMuted(const std::string& streamId, bool muted);
+
+    /// @brief Turn OBS audio monitoring on or off for one guest source.
+    bool setGuestSourceMonitorOnly(const std::string& streamId, bool monitorOnly);
+
+    /// @brief Turn monitoring off on every guest source except keepStreamId.
+    void clearOtherGuestMonitors(const std::string& keepStreamId);
+
+    /// @brief Check if a guest's OBS source is showing (in the program scene).
+    bool isGuestSourceShowing(const std::string& streamId) const;
+
+    /// @brief Check if a guest's OBS source is in a scene (program or preview).
+    bool isGuestSourceInScene(const std::string& streamId, obs_source_t* scene) const;
+
 private:
     mutable std::mutex mutex;
     std::map<std::string, VdoGuestSourceData> guests;

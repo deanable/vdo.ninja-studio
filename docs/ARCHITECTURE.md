@@ -354,7 +354,18 @@ The key is random per session (`generateApiKey`).
 `sendBitrateCommand` refuses a per-guest target, because the API applies
 bitrate to the whole room. Value `0` sends `true`, which resets the limit.
 
-`sendSceneStateCommand` only logs: the remote API has no tally command.
+The remote API has no tally command. For tally and incoming chat the Director
+page runs inside a loopback iframe wrapper (1.0.27):
+
+- `LocalBridgeServer` binds `127.0.0.1` on a random port with a random token.
+- `GET /bridge` serves a page that embeds the Director URL with
+  `&iframetarget=*`; it forwards iframe chat/hand events to `POST /event` and
+  polls `GET /poll` for queued commands.
+- `VdoBridge` drains events on `eventTimer_` (150 ms) and emits `chatReceived`
+  and `handRaised`. It queues tally commands as iframe actions (`tallylight`
+  with `onair`/`standby`/`off`, and `sceneState`).
+- If the server cannot start, the Director URL loads directly and incoming chat
+  and tally are off.
 
 The guest details parse skips objects without a `streamID`. A missing `label`
 becomes `Guest`. Only a full answer (one that includes the director entry)
@@ -375,9 +386,20 @@ page at `https://atheists.co.za/guest/room/` was extended instead (see
   Value `true`/`false` sets the state; other values toggle.
 
 The plugin calls these actions through the normal remote API. The Director page
-loads directly (`&slotmode=1&layouts=...&api=...`); there is no local helper
-server. If the plugin is pointed at an unpatched VDO.Ninja host, rename and hide
-fail and are only logged.
+loads in the loopback iframe wrapper (`&slotmode=1&layouts=...&api=...&iframetarget=*`),
+or directly when the wrapper cannot start. If the plugin is pointed at an
+unpatched VDO.Ninja host, rename and hide fail and are only logged.
+
+## 9.2 Per-guest ISO recording (1.0.28)
+
+`GuestRecorder` records one OBS guest source per file, outside the main OBS
+mix. Each recording owns a private `obs_view_t` with a `video_t`
+(`obs_view_add2`), a private `audio_t` (`audio_output_open`) whose callback
+copies the guest source audio (`obs_source_get_audio_mix`), and an
+`ffmpeg_output` output that encodes libx264 video and AAC audio into an `.mkv`
+file (`obs_output_set_media`, `obs_output_set_mixers`). Files go to the OBS
+recording folder. The dock stops a guest's recording when the guest leaves, and
+stops all on disconnect, terminate, destructor and plugin unload.
 
 ## 10. Logging
 

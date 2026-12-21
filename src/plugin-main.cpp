@@ -54,29 +54,38 @@ static RoomStateManager* g_room_state = nullptr;
 // Handle scene changed events: refresh guest tally lights based on
 // whether the guest's browser source is showing.
 static void onSceneChanged(enum obs_frontend_event event, void* /*param*/) {
-    if (event != OBS_FRONTEND_EVENT_SCENE_CHANGED) {
+    if (event != OBS_FRONTEND_EVENT_SCENE_CHANGED &&
+        event != OBS_FRONTEND_EVENT_PREVIEW_SCENE_CHANGED) {
         return;
     }
 
-    // Read the showing state inside the visit, then update outside it, so the
-    // manager lock is never held while calling back into the manager.
-    std::vector<std::pair<std::string, bool>> states;
-    vdo_guest_source_manager.forEachInstance(
-        [&states](const std::string& streamId, obs_source_t* browser) {
-            states.emplace_back(streamId, browser ? obs_source_showing(browser) : false);
-        });
+    // Program scene change: keep the cached showing state for guest sources.
+    if (event == OBS_FRONTEND_EVENT_SCENE_CHANGED) {
+        // Read the showing state inside the visit, then update outside it, so
+        // the manager lock is never held while calling back into the manager.
+        std::vector<std::pair<std::string, bool>> states;
+        vdo_guest_source_manager.forEachInstance(
+            [&states](const std::string& streamId, obs_source_t* browser) {
+                states.emplace_back(streamId, browser ? obs_source_showing(browser) : false);
+            });
 
-    for (const auto& state : states) {
-        VdoGuestSourceData data = vdo_guest_source_manager.getGuestData(state.first);
-        if (data.streamId.empty()) {
-            continue;
+        for (const auto& state : states) {
+            VdoGuestSourceData data = vdo_guest_source_manager.getGuestData(state.first);
+            if (data.streamId.empty()) {
+                continue;
+            }
+            const int tally = state.second ? 1 : 0;
+            if (data.tally == tally) {
+                continue;
+            }
+            data.tally = tally;
+            vdo_guest_source_manager.updateGuestData(data);
         }
-        const int tally = state.second ? 1 : 0;
-        if (data.tally == tally) {
-            continue;
-        }
-        data.tally = tally;
-        vdo_guest_source_manager.updateGuestData(data);
+    }
+
+    // Send tally lights to the guests for the new program/preview scene.
+    if (g_director_dock) {
+        g_director_dock->refreshTallies();
     }
 }
 

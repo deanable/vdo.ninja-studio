@@ -271,7 +271,10 @@ Command wrappers:
 | `sendSoloVideoCommand(target)` | target not empty | `soloVideo/<target>/null` (toggle) |
 | `sendLayoutCommand(layout)` | layout 0..8 | `layout/null/false` for 0, else `layout/null/<n>` |
 | `sendBitrateCommand(target, kbps)` | kbps >= 0; target empty or `*` | `bitrate/null/<kbps>`, or `bitrate/null/true` when kbps is 0 |
-| `sendSceneStateCommand(visibility)` | always | None; debug log only |
+| `sendSceneStateCommand(visibility)` | iframe bridge active | iframe message `{sceneState: visibility}` |
+| `sendGuestTallyCommand(target, tally)` | target not empty | iframe message `{action:"tallylight", target, value: onair\|standby\|off}` |
+| `sendChatCommand(message)` | message not empty | `sendChat/null/<message>` |
+| `sendDirectorChatCommand(target, message)` | target and message not empty | `sendDirectorChat/<target>/<message>` |
 
 `sendBitrateCommand` rejects a named target with a warning. The API applies
 bitrate to all incoming streams, so a single guest cannot be targeted.
@@ -322,6 +325,87 @@ bitrate to all incoming streams, so a single guest cannot be targeted.
     (per-track values)
   - calls `roomState_->onGuestStatsUpdated(...)` (unknown guests are ignored
     by the room state).
+
+### Iframe wrapper and incoming events (1.0.27)
+
+`prepareBrowserUrl(directorUrl)` stops the old `LocalBridgeServer` and event
+ timer, starts a new server with `<directorUrl>&iframetarget=*`, and returns the
+loopback page URL. When the server cannot start, the Director URL is returned
+and the bridge works as before (no incoming chat or tally). Called from
+`startDirector()` and from `setReturnFeedEnabled()`, so a Return Feed reload
+keeps the wrapper.
+
+- `sendIframeCommand(json)` queues one command for the wrapper page.
+- `hasIframeBridge()` is true while the loopback server runs.
+- `eventTimer_` (150 ms) calls `pollServerEvents()`.
+- `handleIframeEvent(event)` parses chat (`gotChat` object/string, `chat`, or an
+  action with "chat") and hand events (action with "hand", `gotHand`). The
+  sender is the guest label for `streamID`, else `label`/`name`/`from`, else
+  `Guest`. Emits `chatReceived(sender, message)` or
+  `handRaised(sender, raised)`. Outgoing `sendChat`/`sendDirectorChat` echoes are
+  skipped.
+
+## `src/core/GuestRecorder.hpp` / `.cpp`
+
+Per-guest local ISO recording (1.0.28). OBS has no public "record one source"
+output, so each recording uses the same pipeline as the Source Record plugin's
+Custom ffmpeg output:
+
+- `obs_view_create()` then `obs_view_add2(view, &ovi)` with the guest source's
+  width/height (fallback: main canvas output size, even, capped 3840x2160) and
+  the main output format. The OBS video thread renders the view every frame.
+- `obs_view_set_source(view, 1, source)` puts the guest source in the view and
+  holds a reference. `obs_source_inc_showing(source)` runs after start, and
+  `obs_source_dec_showing` runs on stop.
+- `audio_output_open()` creates a private stereo float audio stream at the OBS
+  sample rate. `GuestRecorder::audioInputCallback` reads the guest source with
+  `obs_source_get_audio_mix` and copies it (clamped) into the output mixes.
+- `obs_output_create("ffmpeg_output", ...)` with `url` = `.mkv` path,
+  `format_name` = `matroska`, `video_encoder` = `libx264`, `video_settings` =
+  `preset=veryfast`, `video_bitrate` = 4000, `gop_size` = 120, `audio_encoder` =
+  `aac`, `audio_bitrate` = 160. `obs_output_set_media(output, video, audio)`,
+  `obs_output_set_mixers(output, 1)`, then `obs_output_start(output)`.
+- Stop order: `obs_output_stop` (then wait, up to 5 s, then `obs_output_force_stop`),
+  `obs_output_release`, `audio_output_close`, `obs_source_dec_showing`,
+  `obs_view_set_source(view, 1, nullptr)`, `obs_view_remove`, `obs_view_destroy`,
+  release the weak source. `closing` is set first so the audio callback goes
+  silent.
+
+Manager methods:
+
+- `start(streamId, label, source, outPath, error)`: validates the source, video
+  and audio, makes a unique `iso_<label>_<yyyyMMdd-HHmmss>.mkv` path in
+  `recordingDirectory()`, builds the pipeline. On failure it clears up, deletes
+  a partial file and returns the reason in `error`.
+- `stop(streamId)`: finalizes the file for one guest.
+- `stopAll()`: stops every recording.
+- `isRecording(streamId)`, `recordingPath(streamId)`, `activeCount()`.
+- `recordingDirectory()`: OBS profile recording folder (`Output/Mode` Advanced ->
+  `AdvOut/RecFilePath`, else `SimpleOutput/FilePath`; fallback `~/Videos`).
+  Creates the folder with `QDir::mkpath`.
+
+The `Recording` struct holds `streamId`, `label`, `path`, `weakSource`, `view`,
+`video`, `audio`, `output`, `showingInc` and `closing`.
+
+## `src/core/LocalBridgeServer.hpp` / `.cpp`
+
+Loopback HTTP server that wraps the Director page in an iframe.
+
+- Binds `127.0.0.1` on a random port. Every request needs the random 32-char
+  hex `token` from the page URL.
+- `GET /bridge?token=...` returns the wrapper HTML: an iframe for the Director
+  URL (`allow="camera; microphone; autoplay; display-capture; fullscreen; ..."`)
+  and a script. The script listens to `message` events from the iframe only
+  (same origin and source), filters for chat/hand events, POSTs them to
+  `/event`, and polls `/poll` every 250 ms to `postMessage` queued commands to
+  the iframe.
+- `POST /event?token=...` stores a JSON object event (up to 100 events).
+- `GET /poll?token=...` returns and clears the queued commands as a JSON array.
+- `enqueueCommand(json)` adds a command (UI thread). `takeEvents()` drains the
+  events (UI thread, from VdoBridge's `eventTimer_`).
+- `stop()` closes the socket, joins the thread and clears the port. The server
+  thread never touches Qt or libobs objects. Linking needs `ws2_32` (see
+  `CMakeLists.txt`).
 
 ---
 
@@ -509,6 +593,23 @@ still live.
 
 `updateGuestData(data)`: updates the cached entry for `data.streamId`.
 Unknown stream IDs are ignored; the entry is never inserted here.
+
+Local OBS audio and tally helpers (1.0.27):
+
+- `getGuestSource(streamId)`: non-owning parent OBS source whose `videoStreamId`
+  or `audioStreamId` matches, or `nullptr`.
+- `getGuestSourceAudioState(streamId)`: `found`, `volumePercent`
+  (`obs_source_get_volume * 100`), `muted`, `monitorOnly` for the first match.
+- `setGuestSourceVolumePercent(streamId, 0..100)`: `obs_source_set_volume` on
+  every matching source (linear, 100 = 0 dB).
+- `setGuestSourceMuted(streamId, muted)`: `obs_source_set_muted` (local mute).
+- `setGuestSourceMonitorOnly(streamId, on)`: `obs_source_set_monitoring_type`
+  `MONITOR_ONLY` or `NONE`.
+- `clearOtherGuestMonitors(keepStreamId)`: turns `MONITOR_ONLY` off on every
+  other guest source.
+- `isGuestSourceShowing(streamId)`: `obs_source_showing` on a matching source.
+- `isGuestSourceInScene(streamId, scene)`: `obs_scene_find_source_recursive`
+  with the parent source name.
 
 `forEachInstance(visit)`: locks the mutex and calls `visit(videoStreamId,
 videoBrowser)` for each instance that has a video browser. Do not call back
@@ -800,16 +901,63 @@ The guest page has a second row (`showRow`) above the layout row:
 - `leftAtMs_` stores leave times by label. A join with the same label within
   60 seconds shows a reconnect banner.
 - `showBanner(text)`: writes to `bannerLabel_`.
+- `setGuestOnAir(streamId, onAir)` updates `onAirIds_` and calls
+  `refreshTallies()`.
 
-### Hide Director page and chat send
+### Hide Director page, chat, and live show tools (1.0.27)
 
 - `hidePageCheck_` ("Hide Director page", QSettings key `hideDirectorPage`, default
   true): in `updatePreview()` the Director page view is skipped while it is checked.
   Controls still work; the Director page keeps its hidden CSS.
-- Chat: `chatEdit_`, `chatToGuestCheck_`, `onSendChat()`. It calls
-  `VdoBridge::sendChatCommand` (all guests) or `VdoBridge::sendDirectorChatCommand`
-  (first selected guest). The polling API has no incoming chat, so only sending is
-  shown. Settings persist in QSettings; there is no settings file.
+- Chat: `chatEdit_`, `chatToGuestCheck_`, `onSendChat()`, and
+  `sendChatText(text, fromQuickButton)`. It calls `VdoBridge::sendChatCommand`
+  (all guests) or `VdoBridge::sendDirectorChatCommand` (first selected guest).
+  The **Quick** menu sends "You are live", "Please mute", "30 seconds" or
+  "Wrap up" through the same path. `chatLog_` is a read-only `QPlainTextEdit`
+  (64 px high) that shows sent lines and the `VdoBridge::chatReceived` /
+  `handRaised` signals. Room, scene and toggles persist in QSettings; there is
+  no settings file.
+- ISO recording: `recorder_` is a `GuestRecorder`. The **ISO** `QToolButton`
+  menu is rebuilt in `aboutToShow`: **Stop all ISO recordings**, then one
+  checkable **Record ISO: <name>** / **Stop ISO: <name>** action per guest.
+  `toggleIsoForGuest(streamId)` starts or stops one guest with
+  `GuestRecorder::start/stop`, needs `getGuestSource(streamId)`, and writes the
+  result or error to the banner. Started recordings also add a chat-log line
+  with the file path. `stopAllIso()` runs on Disconnect and Terminate;
+  `onGuestLeft()` stops that guest's recording; the destructor calls
+  `recorder_->stopAll()`.
+- `onOpenGuestAudio()` opens a modal dialog with one row per room guest:
+  **Volume** (slider 0-100 %, calls `VdoGuestSourceManager::setGuestSourceVolumePercent`),
+  **Local mute** (`setGuestSourceMuted`) and **Listen**
+  (`clearOtherGuestMonitors` then `setGuestSourceMonitorOnly`). Controls are
+  disabled when the guest has no OBS guest source. Values come from
+  `getGuestSourceAudioState`.
+- Active speaker: `activeSpeakerCheck_` (QSettings `activeSpeaker`, default
+  false) and `speakerTimer_` (300 ms, `onSpeakerTick()`). A volmeter
+  (`obs_volmeter_create(OBS_FADER_LOG)`, callback `speakerMeterCallback`) is
+  attached to each guest's OBS source (`getGuestSource`). The loudest guest
+  above -40 dB becomes `highlightedSpeaker_`; the old speaker is un-highlighted
+  and the new one highlighted with `VdoBridge::sendSoloVideoCommand` (toggle),
+  only when the room state's `isFeatured` differs and not more than once per
+  3 seconds (`speakerToggledAt_`). `clearSpeakerMeters()` detaches and destroys
+  all meters on toggle off, disconnect, terminate and in the destructor.
+- Preflight: `collectPreflightIssues()` returns room not running, muted or
+  blinded guests, guests not in `onAirIds_`, guests with health `Poor`,
+  password missing (password field empty or hidden), Return Feed on, and OBS
+  not streaming or recording. The **Check...** button shows the list in a
+  `QMessageBox`.
+- Live alerts: `updateLiveAlerts()` writes "Poor connection: <names>" to
+  `alertLabel_` in the view row. The state callback compares the new health
+  with `lastHealth_` and shows a banner once when a guest turns `Poor`.
+- Tally: `refreshTallies()` (public) compares each guest against the current
+  OBS program scene (`obs_frontend_get_current_scene`) and preview scene
+  (`obs_frontend_get_current_preview_scene`) with
+  `VdoGuestSourceManager::isGuestSourceInScene`, plus `onAirIds_`. Tally is 2
+  (red, `onair`) when in the output or program scene, 1 (green, `standby`) when
+  only in the preview scene, else 0 (`off`). A change is sent with
+  `VdoBridge::sendGuestTallyCommand` and updates the table Tally column.
+  `plugin-main.cpp` calls `refreshTallies()` on program and preview scene
+  changes.
 
 ### State display helpers
 
@@ -835,9 +983,11 @@ The guest page has a second row (`showRow`) above the layout row:
 
 ### State callback installed in `setRoomStateManager`
 
-The `onGuestStateChangedCallback` lambda updates the row for the stream ID:
+The `onGuestStateChangedCallback` lambda updates the row for the stream ID. It
+also tracks health in `lastHealth_`, shows a banner when a guest turns `Poor`,
+and calls `updateLiveAlerts()`:
 
-- Tally text: `Red` when `isInProgram`, otherwise `Green`.
+- Tally text: from `guestTally_` (2 `Red`, 1 `Green`, else `Off`).
 - Mute button: `Unmute` when `isMuted`, otherwise `Mute`.
 - Blind button: `Unblind` when `isBlinded`, otherwise `Blind`.
 - Column 4 button text: `Slot <n>` when `slot > 0`, otherwise `No slot`.

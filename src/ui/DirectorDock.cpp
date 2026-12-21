@@ -27,6 +27,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
 #include <QtWidgets/QFrame>
 #include "core/VdoBridge.hpp"
 #include "core/VdoUrlBuilder.hpp"
+#include "core/GuestRecorder.hpp"
 #include "ui/DirectorPreview.hpp"
 #include "ui/GuestWall.hpp"
 #include "sources/VdoOutputSource.hpp"
@@ -46,6 +47,12 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
 #include <QtGui/QShortcut>
 #include <QtCore/QDateTime>
 #include <QtCore/QVariant>
+#include <QtWidgets/QDialog>
+#include <QtWidgets/QPlainTextEdit>
+#include <QtWidgets/QSlider>
+#include <obs-audio-controls.h>
+#include <algorithm>
+#include <cmath>
 
 namespace {
 
@@ -71,6 +78,21 @@ QString formatHealth(int kbps, float lossPct) {
     if (lossPct >= 5.0f || kbps < 300) return QStringLiteral("Poor");
     if (lossPct >= 1.0f || kbps < 800) return QStringLiteral("Fair");
     return QStringLiteral("Good");
+}
+
+/// Volume meter callback for the active-speaker highlight.
+void speakerMeterCallback(void* param, const float magnitude[MAX_AUDIO_CHANNELS],
+                          const float peak[MAX_AUDIO_CHANNELS],
+                          const float inputPeak[MAX_AUDIO_CHANNELS]) {
+    UNUSED_PARAMETER(peak);
+    UNUSED_PARAMETER(inputPeak);
+    auto* value = static_cast<std::atomic<float>*>(param);
+    if (!value) return;
+    float loudest = -100.0f;
+    for (int i = 0; i < MAX_AUDIO_CHANNELS; ++i) {
+        if (magnitude[i] > loudest) loudest = magnitude[i];
+    }
+    value->store(loudest);
 }
 
 /// Slot color, the same as the VDO.Ninja mixer uses.
@@ -284,11 +306,85 @@ DirectorDock::DirectorDock(QWidget* parent) : QWidget(parent),
     undoButton_->setEnabled(false);
     undoButton_->setToolTip(QObject::tr("Put the last removed guest back in the output (10 seconds)."));
     showRow->addWidget(undoButton_);
-    // Chat send only: the polling API has no incoming chat.
+
+    // Active speaker: uses the audio of the OBS guest sources.
+    activeSpeakerCheck_ = new QCheckBox(QObject::tr("Active speaker"), guestPage);
+    activeSpeakerCheck_->setChecked(QSettings("VDO.Ninja", "Studio").value("activeSpeaker", false).toBool());
+    activeSpeakerCheck_->setToolTip(QObject::tr(
+        "Highlight the guest who speaks loudest. Uses the OBS guest sources and the "
+        "VDO.Ninja highlight (solo video). Best effort."));
+    showRow->addWidget(activeSpeakerCheck_);
+
+    auto* audioButton = new QPushButton(QObject::tr("Guest audio..."), guestPage);
+    audioButton->setToolTip(QObject::tr("Set OBS volume, local mute and listen per guest."));
+    showRow->addWidget(audioButton);
+    connect(audioButton, &QPushButton::clicked, this, &DirectorDock::onOpenGuestAudio);
+
+    // Per-guest local ISO recording: one .mkv file per guest.
+    recorder_ = std::make_unique<GuestRecorder>();
+    auto* isoButton = new QToolButton(guestPage);
+    isoButton->setText(QObject::tr("ISO"));
+    isoButton->setPopupMode(QToolButton::InstantPopup);
+    isoButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    isoButton->setToolTip(QObject::tr(
+        "Record each guest to its own local .mkv file, using that guest's OBS source "
+        "video and audio. Files go to the OBS recording folder."));
+    auto* isoMenu = new QMenu(isoButton);
+    connect(isoMenu, &QMenu::aboutToShow, this, [this, isoMenu]() {
+        isoMenu->clear();
+        if (!recorder_) return;
+        const int active = recorder_->activeCount();
+        QAction* stopAll = isoMenu->addAction(active > 0
+            ? QObject::tr("Stop all ISO recordings (%1)").arg(active)
+            : QObject::tr("Stop all ISO recordings"));
+        stopAll->setEnabled(active > 0);
+        connect(stopAll, &QAction::triggered, this, &DirectorDock::stopAllIso);
+        isoMenu->addSeparator();
+        if (!roomStateManager_) return;
+        std::vector<std::pair<std::string, std::string>> list;
+        for (const auto& pair : roomStateManager_->getAllGuests()) {
+            list.emplace_back(pair.first, pair.second.label.empty() ? pair.first : pair.second.label);
+        }
+        std::sort(list.begin(), list.end(), [](const auto& a, const auto& b) {
+            return a.second < b.second;
+        });
+        if (list.empty()) {
+            QAction* none = isoMenu->addAction(QObject::tr("No guests in the room"));
+            none->setEnabled(false);
+            return;
+        }
+        for (const auto& entry : list) {
+            const bool recording = recorder_->isRecording(entry.first);
+            QAction* action = isoMenu->addAction(
+                recording ? QObject::tr("Stop ISO: %1").arg(QString::fromStdString(entry.second))
+                          : QObject::tr("Record ISO: %1").arg(QString::fromStdString(entry.second)));
+            action->setCheckable(true);
+            action->setChecked(recording);
+            connect(action, &QAction::triggered, this, [this, id = entry.first]() {
+                toggleIsoForGuest(id);
+            });
+        }
+    });
+    isoButton->setMenu(isoMenu);
+    showRow->addWidget(isoButton);
+
+    auto* preflightButton = new QPushButton(QObject::tr("Check..."), guestPage);
+    preflightButton->setToolTip(QObject::tr("Check guests, room, Return Feed and OBS before you go live."));
+    showRow->addWidget(preflightButton);
+    connect(preflightButton, &QPushButton::clicked, this, [this]() {
+        const QStringList issues = collectPreflightIssues();
+        if (issues.isEmpty()) {
+            QMessageBox::information(this, tr("Preflight check"), tr("All checks passed."));
+        } else {
+            QMessageBox::warning(this, tr("Preflight check"), issues.join(QStringLiteral("\n")));
+        }
+    });
+
+    // Chat: send, quick messages, and incoming chat from the Director iframe.
     showRow->addWidget(new QLabel(QObject::tr("Chat:"), guestPage));
     chatEdit_ = new QLineEdit(guestPage);
     chatEdit_->setPlaceholderText(QObject::tr("Message to send..."));
-    chatEdit_->setToolTip(QObject::tr("Send a chat message. Incoming chat is not shown: the API has no incoming chat."));
+    chatEdit_->setToolTip(QObject::tr("Send a chat message. Incoming chat shows below when the iframe bridge is active."));
     showRow->addWidget(chatEdit_);
     chatToGuestCheck_ = new QCheckBox(QObject::tr("To selected guest"), guestPage);
     chatToGuestCheck_->setToolTip(QObject::tr("Send as a director chat overlay to the first selected guest. Off sends to everyone."));
@@ -297,10 +393,53 @@ DirectorDock::DirectorDock(QWidget* parent) : QWidget(parent),
     showRow->addWidget(chatSendButton);
     connect(chatSendButton, &QPushButton::clicked, this, &DirectorDock::onSendChat);
     connect(chatEdit_, &QLineEdit::returnPressed, this, &DirectorDock::onSendChat);
+
+    auto* quickButton = new QToolButton(guestPage);
+    quickButton->setText(QObject::tr("Quick"));
+    quickButton->setPopupMode(QToolButton::InstantPopup);
+    quickButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    quickButton->setToolTip(QObject::tr("Send a ready-made chat message in one click. Uses To selected guest when it is on."));
+    auto* quickMenu = new QMenu(quickButton);
+    const QStringList quickMessages = {
+        QObject::tr("You are live"),
+        QObject::tr("Please mute"),
+        QObject::tr("30 seconds"),
+        QObject::tr("Wrap up"),
+    };
+    for (const QString& message : quickMessages) {
+        QAction* action = quickMenu->addAction(message);
+        connect(action, &QAction::triggered, this, [this, message]() {
+            sendChatText(message, true);
+        });
+    }
+    quickButton->setMenu(quickMenu);
+    showRow->addWidget(quickButton);
+
     bannerLabel_ = new QLabel(guestPage);
     bannerLabel_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     showRow->addWidget(bannerLabel_, 1);
     guestPageLayout->addLayout(showRow);
+
+    chatLog_ = new QPlainTextEdit(guestPage);
+    chatLog_->setReadOnly(true);
+    chatLog_->setMaximumHeight(64);
+    chatLog_->setPlaceholderText(QObject::tr("Incoming chat and hand raises show here"));
+    guestPageLayout->addWidget(chatLog_);
+
+    connect(activeSpeakerCheck_, &QCheckBox::toggled, this, [this](bool checked) {
+        QSettings("VDO.Ninja", "Studio").setValue("activeSpeaker", checked);
+        if (checked) {
+            if (speakerTimer_) speakerTimer_->start();
+        } else {
+            if (!highlightedSpeaker_.empty() && vdoBridge_ && roomStateManager_) {
+                auto g = roomStateManager_->getGuest(highlightedSpeaker_);
+                if (g && g->isFeatured) vdoBridge_->sendSoloVideoCommand(highlightedSpeaker_);
+            }
+            highlightedSpeaker_.clear();
+            clearSpeakerMeters();
+            if (speakerTimer_) speakerTimer_->stop();
+        }
+    });
     connect(saveRundown, &QPushButton::clicked, this, &DirectorDock::onSaveRundown);
     connect(loadRundown, &QPushButton::clicked, this, &DirectorDock::onLoadRundown);
     connect(savePreset, &QPushButton::clicked, this, &DirectorDock::onSavePreset);
@@ -340,8 +479,19 @@ DirectorDock::DirectorDock(QWidget* parent) : QWidget(parent),
     });
     refreshShowCombos();
 
+    // Active speaker meter tick (300 ms). Runs only while the room is active.
+    speakerTimer_ = new QTimer(this);
+    speakerTimer_->setInterval(300);
+    connect(speakerTimer_, &QTimer::timeout, this, &DirectorDock::onSpeakerTick);
+    if (activeSpeakerCheck_ && activeSpeakerCheck_->isChecked()) {
+        speakerTimer_->start();
+    }
+
     guestCountLabel_ = new QLabel(QObject::tr("No guests yet"), guestPage);
     viewRow->addWidget(guestCountLabel_);
+    alertLabel_ = new QLabel(guestPage);
+    alertLabel_->setStyleSheet(QStringLiteral("color: #d08000; font-weight: bold;"));
+    viewRow->addWidget(alertLabel_);
     viewRow->addStretch();
     guestPageLayout->addLayout(viewRow);
 
@@ -547,7 +697,8 @@ DirectorDock::DirectorDock(QWidget* parent) : QWidget(parent),
 }
 
 DirectorDock::~DirectorDock() {
-    // Clean up widgets
+    if (recorder_) recorder_->stopAll();
+    clearSpeakerMeters();
 }
 
 void DirectorDock::setupRoomBar() {
@@ -848,6 +999,7 @@ void DirectorDock::onStartRoom() {
             if (layoutBar_) layoutBar_->setEnabled(true);
             updatePreview();
             refreshRoomTable();
+            refreshTallies();
             // vdo.output sources made before the room started have no URL yet.
             vdoninja_output_sources_refresh();
         }
@@ -878,14 +1030,22 @@ void DirectorDock::onDisconnect() {
     if (layoutBar_) layoutBar_->setEnabled(false);
     if (layoutGroup_ && layoutGroup_->button(0)) layoutGroup_->button(0)->setChecked(true);
 
+    // Stop every ISO recording so the files are finalized before the room goes.
+    stopAllIso();
     // Drop stale guest rows so the next room starts clean.
     guests.clear();
     onAirIds_.clear();
     lastRemovedId_.clear();
+    guestTally_.clear();
+    lastHealth_.clear();
+    clearSpeakerMeters();
+    highlightedSpeaker_.clear();
+    if (chatLog_) chatLog_->clear();
     if (undoTimer_) undoTimer_->stop();
     if (undoButton_) undoButton_->setEnabled(false);
     if (guestTable) guestTable->setRowCount(0);
     showBanner(QString());
+    updateLiveAlerts();
 
     refreshRoomTable();
 
@@ -985,9 +1145,15 @@ void DirectorDock::onTerminateRoom() {
     if (vdoBridge_ && vdoBridge_->isDirectorActive()) {
         vdoBridge_->stopDirector();
     }
+    stopAllIso();
     guests.clear();
     onAirIds_.clear();
     lastRemovedId_.clear();
+    guestTally_.clear();
+    lastHealth_.clear();
+    clearSpeakerMeters();
+    highlightedSpeaker_.clear();
+    if (chatLog_) chatLog_->clear();
     if (undoTimer_) undoTimer_->stop();
     if (undoButton_) undoButton_->setEnabled(false);
     if (guestTable) guestTable->setRowCount(0);
@@ -995,6 +1161,7 @@ void DirectorDock::onTerminateRoom() {
     if (layoutBar_) layoutBar_->setEnabled(false);
     if (layoutGroup_ && layoutGroup_->button(0)) layoutGroup_->button(0)->setChecked(true);
     showBanner(QString());
+    updateLiveAlerts();
     refreshRoomTable();
     setRoomStarted(false);
     roomStarted = false;
@@ -1232,6 +1399,7 @@ void DirectorDock::onGuestJoined(const std::string& streamId, const std::string&
     data.bitrate = 0.0f;
     data.packetLoss = 0.0f;
     data.resolution.clear();
+    lastHealth_[streamId] = formatHealth(0, 0);
     addGuestRow(data);
     if (wall_) {
         GuestTileState tile;
@@ -1280,10 +1448,14 @@ void DirectorDock::onGuestJoined(const std::string& streamId, const std::string&
             });
         });
     }
+    refreshTallies();
+    updateLiveAlerts();
     emit guestJoined(streamId, label);
 }
 
 void DirectorDock::onGuestLeft(const std::string& streamId) {
+    // Finalize this guest's ISO file: the guest is no longer in the room.
+    if (recorder_) recorder_->stop(streamId);
     std::string label = streamId;
     for (const auto& g : guests) if (g.streamId == streamId) label = g.label;
     // Take the guest out of the output so no frozen picture stays on air.
@@ -1296,6 +1468,14 @@ void DirectorDock::onGuestLeft(const std::string& streamId) {
         showBanner(QObject::tr("%1 left").arg(QString::fromStdString(label)));
     }
     setGuestOnAir(streamId, false);
+    if (vdoBridge_ && guestTally_.count(streamId)) {
+        vdoBridge_->sendGuestTallyCommand(streamId, 0);
+    }
+    guestTally_.erase(streamId);
+    lastHealth_.erase(streamId);
+    if (highlightedSpeaker_ == streamId) {
+        highlightedSpeaker_.clear();
+    }
     // Remember the leave time for the reconnect banner; drop old entries.
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     for (auto it = leftAtMs_.begin(); it != leftAtMs_.end();) {
@@ -1307,6 +1487,7 @@ void DirectorDock::onGuestLeft(const std::string& streamId) {
         wall_->removeGuest(streamId);
     }
     applyLayoutForCount();
+    updateLiveAlerts();
     emit guestLeft(streamId);
 }
 
@@ -1404,7 +1585,10 @@ void DirectorDock::setRoomStateManager(class RoomStateManager* manager) {
                     }
                     auto* tallyItem = guestTable->item(r, 1);
                     if (tallyItem) {
-                        tallyItem->setText(info.isInProgram ? QObject::tr("Red") : QObject::tr("Green"));
+                        const auto tallyIt = guestTally_.find(streamId);
+                        const int tally = tallyIt == guestTally_.end() ? 0 : tallyIt->second;
+                        tallyItem->setText(tally == 2 ? QObject::tr("Red") :
+                                          tally == 1 ? QObject::tr("Green") : QObject::tr("Off"));
                     }
                     auto* muteBtn = qobject_cast<QPushButton*>(guestTable->cellWidget(r, 2));
                     if (muteBtn) {
@@ -1433,6 +1617,17 @@ void DirectorDock::setRoomStateManager(class RoomStateManager* manager) {
                     }
                 }
             }
+            // Warn once when a guest's connection turns Poor.
+            const QString health = formatHealth(info.bitrateKbps, info.packetLossPct);
+            const auto prevIt = lastHealth_.find(streamId);
+            const QString prev = prevIt == lastHealth_.end() ? QString() : prevIt->second;
+            if (health == QStringLiteral("Poor") && prev != QStringLiteral("Poor")) {
+                const QString name = info.label.empty() ? QString::fromStdString(streamId)
+                                                        : QString::fromStdString(info.label);
+                showBanner(QObject::tr("%1 connection is Poor").arg(name));
+            }
+            lastHealth_[streamId] = health;
+            updateLiveAlerts();
         }, Qt::QueuedConnection);
     };
 }
@@ -1446,6 +1641,15 @@ void DirectorDock::setVdoBridge(class VdoBridge* bridge) {
                 preview_->setSource(nullptr);
             }
         }, Qt::DirectConnection);
+        connect(vdoBridge_, &VdoBridge::chatReceived, this,
+                [this](const QString& sender, const QString& message) {
+                    appendChatLine(tr("%1: %2").arg(sender, message));
+                });
+        connect(vdoBridge_, &VdoBridge::handRaised, this,
+                [this](const QString& sender, bool raised) {
+                    appendChatLine(raised ? tr("%1 raised a hand").arg(sender)
+                                          : tr("%1 lowered a hand").arg(sender));
+                });
     }
 }
 
@@ -1457,6 +1661,7 @@ void DirectorDock::showBanner(const QString& text) {
 
 void DirectorDock::setGuestOnAir(const std::string& streamId, bool onAir) {
     if (onAir) onAirIds_.insert(streamId); else onAirIds_.erase(streamId);
+    refreshTallies();
 }
 
 std::vector<std::string> DirectorDock::selectedGuestIds() const {
@@ -1618,7 +1823,13 @@ void DirectorDock::onUndoRemove() {
 
 void DirectorDock::onSendChat() {
     const QString text = chatEdit_ ? chatEdit_->text().trimmed() : QString();
-    if (text.isEmpty() || !vdoBridge_) return;
+    if (text.isEmpty()) return;
+    sendChatText(text, false);
+}
+
+void DirectorDock::sendChatText(const QString& text, bool fromQuickButton) {
+    const QString clean = text.trimmed();
+    if (clean.isEmpty() || !vdoBridge_) return;
     if (!vdoBridge_->isDirectorActive()) {
         showBanner(QObject::tr("Chat needs a running room"));
         return;
@@ -1629,13 +1840,324 @@ void DirectorDock::onSendChat() {
             showBanner(QObject::tr("Select a guest row first"));
             return;
         }
-        vdoBridge_->sendDirectorChatCommand(ids.front(), text.toStdString());
+        vdoBridge_->sendDirectorChatCommand(ids.front(), clean.toStdString());
+        QString guestName = QString::fromStdString(ids.front());
+        if (roomStateManager_) {
+            auto g = roomStateManager_->getGuest(ids.front());
+            if (g && !g->label.empty()) guestName = QString::fromStdString(g->label);
+        }
+        appendChatLine(tr("You (to %1): %2").arg(guestName, clean));
         showBanner(QObject::tr("Chat sent to selected guest"));
     } else {
-        vdoBridge_->sendChatCommand(text.toStdString());
+        vdoBridge_->sendChatCommand(clean.toStdString());
+        appendChatLine(tr("You: %1").arg(clean));
         showBanner(QObject::tr("Chat sent to all guests"));
     }
-    chatEdit_->clear();
+    if (!fromQuickButton && chatEdit_) {
+        chatEdit_->clear();
+    }
+}
+
+void DirectorDock::appendChatLine(const QString& line) {
+    if (!chatLog_ || line.isEmpty()) return;
+    chatLog_->appendPlainText(QStringLiteral("[%1] %2")
+        .arg(QDateTime::currentDateTime().toString(QStringLiteral("HH:mm")), line));
+}
+
+void DirectorDock::onOpenGuestAudio() {
+    if (!roomStateManager_) return;
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Guest audio (OBS sources)"));
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* hint = new QLabel(tr("Volume, local mute and listen change the OBS guest sources. "
+                               "They do not change the guest's microphone. Listen turns on OBS "
+                               "audio monitoring for one guest; pick a monitoring device in OBS "
+                               "settings first."), &dialog);
+    hint->setWordWrap(true);
+    layout->addWidget(hint);
+
+    auto* table = new QTableWidget(0, 4, &dialog);
+    table->setHorizontalHeaderLabels({tr("Guest"), tr("Volume"), tr("Local mute"), tr("Listen")});
+    table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    table->setSelectionMode(QAbstractItemView::NoSelection);
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    layout->addWidget(table);
+
+    int row = 0;
+    for (const auto& pair : roomStateManager_->getAllGuests()) {
+        const GuestInfo& guest = pair.second;
+        const std::string id = pair.first;
+        const auto state = vdo_guest_source_manager.getGuestSourceAudioState(id);
+        table->insertRow(row);
+        auto* nameItem = new QTableWidgetItem(
+            QString::fromStdString(guest.label.empty() ? id : guest.label));
+        if (!state.found) {
+            nameItem->setToolTip(tr("No OBS guest source for this guest. "
+                                    "Add the guest feed to a scene first."));
+        }
+        table->setItem(row, 0, nameItem);
+
+        auto* slider = new QSlider(Qt::Horizontal, table);
+        slider->setRange(0, 100);
+        slider->setValue(state.found ? qBound(0, qRound(state.volumePercent), 100) : 100);
+        slider->setEnabled(state.found);
+        slider->setToolTip(QString::number(slider->value()) + QStringLiteral("%"));
+        connect(slider, &QSlider::valueChanged, this, [id, slider](int value) {
+            vdo_guest_source_manager.setGuestSourceVolumePercent(id, value);
+            slider->setToolTip(QString::number(value) + QStringLiteral("%"));
+        });
+        table->setCellWidget(row, 1, slider);
+
+        auto* muteCheck = new QCheckBox(table);
+        muteCheck->setChecked(state.muted);
+        muteCheck->setEnabled(state.found);
+        muteCheck->setToolTip(tr("Mute this guest in OBS only. The guest stays unmuted in VDO.Ninja."));
+        connect(muteCheck, &QCheckBox::toggled, this, [id](bool muted) {
+            vdo_guest_source_manager.setGuestSourceMuted(id, muted);
+        });
+        table->setCellWidget(row, 2, muteCheck);
+
+        auto* listenButton = new QPushButton(tr("Listen"), table);
+        listenButton->setCheckable(true);
+        listenButton->setChecked(state.monitorOnly);
+        listenButton->setEnabled(state.found);
+        listenButton->setToolTip(tr("Listen to this guest only through OBS monitoring. "
+                                    "Does not change the show mix."));
+        connect(listenButton, &QPushButton::toggled, this, [id](bool on) {
+            if (on) {
+                vdo_guest_source_manager.clearOtherGuestMonitors(id);
+                vdo_guest_source_manager.setGuestSourceMonitorOnly(id, true);
+            } else {
+                vdo_guest_source_manager.setGuestSourceMonitorOnly(id, false);
+            }
+        });
+        table->setCellWidget(row, 3, listenButton);
+        ++row;
+    }
+    if (row == 0) {
+        layout->addWidget(new QLabel(tr("No guests in the room."), &dialog));
+    }
+
+    auto* closeRow = new QHBoxLayout();
+    closeRow->addStretch();
+    auto* closeButton = new QPushButton(tr("Close"), &dialog);
+    connect(closeButton, &QPushButton::clicked, &dialog, &QDialog::accept);
+    closeRow->addWidget(closeButton);
+    layout->addLayout(closeRow);
+
+    dialog.resize(560, 320);
+    dialog.exec();
+}
+
+void DirectorDock::refreshTallies() {
+    if (!roomStateManager_ || !vdoBridge_) return;
+    obs_source_t* programScene = obs_frontend_get_current_scene();
+    obs_source_t* previewScene = obs_frontend_get_current_preview_scene();
+    for (const auto& pair : roomStateManager_->getAllGuests()) {
+        const std::string& id = pair.first;
+        const bool inOutput = onAirIds_.count(id) > 0;
+        const bool inProgram = programScene &&
+            vdo_guest_source_manager.isGuestSourceInScene(id, programScene);
+        const bool inPreview = previewScene && previewScene != programScene &&
+            vdo_guest_source_manager.isGuestSourceInScene(id, previewScene);
+        const int tally = (inOutput || inProgram) ? 2 : (inPreview ? 1 : 0);
+        const auto known = guestTally_.find(id);
+        if (known != guestTally_.end() && known->second == tally) {
+            continue;
+        }
+        guestTally_[id] = tally;
+        vdoBridge_->sendGuestTallyCommand(id, tally);
+        const QString text = tally == 2 ? tr("Red") : tally == 1 ? tr("Green") : tr("Off");
+        if (guestTable) {
+            for (int r = 0; r < guestTable->rowCount(); ++r) {
+                auto* nameItem = guestTable->item(r, 0);
+                if (nameItem && nameItem->data(Qt::UserRole).toString() == QString::fromStdString(id)) {
+                    if (auto* tallyItem = guestTable->item(r, 1)) tallyItem->setText(text);
+                    break;
+                }
+            }
+        }
+    }
+    if (previewScene) obs_source_release(previewScene);
+    if (programScene) obs_source_release(programScene);
+}
+
+void DirectorDock::onSpeakerTick() {
+    if (!activeSpeakerCheck_ || !activeSpeakerCheck_->isChecked()) return;
+    if (!vdoBridge_ || !vdoBridge_->isDirectorActive() || !roomStateManager_) return;
+
+    const auto allGuests = roomStateManager_->getAllGuests();
+    // Drop meters for guests or OBS sources that are gone.
+    for (auto it = speakerMeters_.begin(); it != speakerMeters_.end();) {
+        const bool hasGuest = allGuests.find(it->first) != allGuests.end();
+        obs_source_t* source = hasGuest ? vdo_guest_source_manager.getGuestSource(it->first) : nullptr;
+        if (!hasGuest || !source) {
+            if (it->second) {
+                if (it->second->meter) {
+                    obs_volmeter_detach_source(it->second->meter);
+                    obs_volmeter_destroy(it->second->meter);
+                }
+                delete it->second;
+            }
+            it = speakerMeters_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    // Attach a meter to each guest source that does not have one yet.
+    for (const auto& pair : allGuests) {
+        const std::string& id = pair.first;
+        if (speakerMeters_.count(id)) continue;
+        obs_source_t* source = vdo_guest_source_manager.getGuestSource(id);
+        if (!source) continue;
+        auto* meter = new SpeakerMeter();
+        meter->meter = obs_volmeter_create(OBS_FADER_LOG);
+        if (!meter->meter) {
+            delete meter;
+            continue;
+        }
+        obs_volmeter_attach_source(meter->meter, source);
+        obs_volmeter_add_callback(meter->meter, speakerMeterCallback, &meter->peakDb);
+        speakerMeters_[id] = meter;
+    }
+
+    std::unordered_map<std::string, float> levels;
+    std::string loudestId;
+    float loudestDb = -100.0f;
+    for (auto& entry : speakerMeters_) {
+        const float db = entry.second->peakDb.exchange(-100.0f);
+        levels[entry.first] = db;
+        if (db > loudestDb) {
+            loudestDb = db;
+            loudestId = entry.first;
+        }
+    }
+    const float threshold = -40.0f;
+    if (!loudestId.empty() && loudestDb >= threshold && loudestId != highlightedSpeaker_) {
+        const float currentDb = levels.count(highlightedSpeaker_)
+                                    ? levels[highlightedSpeaker_]
+                                    : -100.0f;
+        const bool switchNow = highlightedSpeaker_.empty() || currentDb < threshold ||
+                               loudestDb > currentDb + 4.0f;
+        if (switchNow) {
+            const qint64 now = QDateTime::currentMSecsSinceEpoch();
+            auto toggleHighlight = [this, now](const std::string& id, bool on) {
+                if (id.empty() || !roomStateManager_ || !vdoBridge_) return;
+                auto guest = roomStateManager_->getGuest(id);
+                if (!guest || guest->isFeatured == on) return;
+                // The API action toggles, and polling lags. Do not send the same
+                // toggle twice within 3 seconds.
+                const qint64 last = speakerToggledAt_.count(id) ? speakerToggledAt_[id] : 0;
+                if (now - last < 3000) return;
+                vdoBridge_->sendSoloVideoCommand(id);
+                speakerToggledAt_[id] = now;
+            };
+            toggleHighlight(highlightedSpeaker_, false);
+            toggleHighlight(loudestId, true);
+            highlightedSpeaker_ = loudestId;
+        }
+    }
+}
+
+void DirectorDock::clearSpeakerMeters() {
+    for (auto& entry : speakerMeters_) {
+        if (entry.second) {
+            if (entry.second->meter) {
+                obs_volmeter_remove_callback(entry.second->meter, speakerMeterCallback,
+                                             &entry.second->peakDb);
+                obs_volmeter_detach_source(entry.second->meter);
+                obs_volmeter_destroy(entry.second->meter);
+            }
+            delete entry.second;
+        }
+    }
+    speakerMeters_.clear();
+    speakerToggledAt_.clear();
+}
+
+void DirectorDock::updateLiveAlerts() {
+    if (!alertLabel_) return;
+    QStringList poor;
+    if (roomStateManager_) {
+        for (const auto& pair : roomStateManager_->getAllGuests()) {
+            const GuestInfo& guest = pair.second;
+            if (formatHealth(guest.bitrateKbps, guest.packetLossPct) == QStringLiteral("Poor")) {
+                poor << QString::fromStdString(guest.label.empty() ? pair.first : guest.label);
+            }
+        }
+    }
+    alertLabel_->setText(poor.isEmpty() ? QString()
+                                        : tr("Poor connection: %1").arg(poor.join(QStringLiteral(", "))));
+}
+
+void DirectorDock::toggleIsoForGuest(const std::string& streamId) {
+    if (!recorder_ || streamId.empty()) return;
+    if (recorder_->isRecording(streamId)) {
+        if (recorder_->stop(streamId)) {
+            showBanner(tr("ISO recording stopped"));
+        }
+        return;
+    }
+    std::string label = streamId;
+    if (roomStateManager_) {
+        auto guest = roomStateManager_->getGuest(streamId);
+        if (guest && !guest->label.empty()) label = guest->label;
+    }
+    const QString name = QString::fromStdString(label);
+    obs_source_t* source = vdo_guest_source_manager.getGuestSource(streamId);
+    if (!source) {
+        showBanner(tr("ISO needs an OBS guest source for %1").arg(name));
+        return;
+    }
+    std::string path;
+    std::string error;
+    if (recorder_->start(streamId, label, source, path, error)) {
+        showBanner(tr("ISO recording: %1").arg(name));
+        appendChatLine(tr("ISO recording started for %1 (%2)")
+                           .arg(name, QString::fromStdString(path)));
+    } else {
+        showBanner(tr("ISO failed: %1").arg(QString::fromStdString(error)));
+    }
+}
+
+void DirectorDock::stopAllIso() {
+    if (recorder_) recorder_->stopAll();
+}
+
+QStringList DirectorDock::collectPreflightIssues() const {
+    QStringList issues;
+    const bool running = vdoBridge_ && vdoBridge_->isDirectorActive();
+    if (!running) {
+        issues << tr("Room is not running.");
+    }
+    if (roomStateManager_) {
+        for (const auto& pair : roomStateManager_->getAllGuests()) {
+            const GuestInfo& guest = pair.second;
+            const QString name = QString::fromStdString(guest.label.empty() ? pair.first : guest.label);
+            if (guest.isMuted) issues << tr("%1 is muted on VDO.Ninja.").arg(name);
+            if (guest.isBlinded) issues << tr("%1 camera is off.").arg(name);
+            if (onAirIds_.count(pair.first) == 0) {
+                issues << tr("%1 is not in the output.").arg(name);
+            }
+            if (formatHealth(guest.bitrateKbps, guest.packetLossPct) == QStringLiteral("Poor")) {
+                issues << tr("%1 has a Poor connection.").arg(name);
+            }
+        }
+    }
+    if (running && roomPasswordEdit) {
+        const bool usesPassword = roomPasswordEdit->isVisible() &&
+                                  !roomPasswordEdit->text().isEmpty();
+        if (!usesPassword) {
+            issues << tr("Room has no password.");
+        }
+    }
+    if (returnFeedCheck_ && returnFeedCheck_->isChecked()) {
+        issues << tr("Return Feed is on. Use headphones to prevent feedback.");
+    }
+    if (!obs_frontend_streaming_active() && !obs_frontend_recording_active()) {
+        issues << tr("OBS is not streaming or recording.");
+    }
+    return issues;
 }
 
 void DirectorDock::updatePreview() {

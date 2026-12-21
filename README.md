@@ -15,7 +15,7 @@ The plugin adds:
 - **Room Output Feed**. It shows the same room mix. It has its own room,
   password, codec and bitrate settings.
 
-Current version: **1.0.26** (see `vdoninja-studio-installer.iss`,
+Current version: **1.0.28** (see `vdoninja-studio-installer.iss`,
 `data/vdoninja-studio.json`, `buildspec.json`).
 
 ### Auto-add guests to output
@@ -72,8 +72,59 @@ Per-guest sound is therefore mute only, plus Mute all. Talkback goes to all gues
   It is on by default. All controls still work while the page is hidden.
 - **Chat send** — A chat box in the show bar. Enter or Send sends to all guests.
   **To selected guest** sends a director chat overlay to the first selected row.
-  The polling API has no incoming chat, so guest replies are not shown.
-  Room, scene and toggles are saved in OBS settings; there is no settings file.
+  **Quick** sends a ready-made message in one click ("You are live", "Please mute",
+  "30 seconds", "Wrap up"). Room, scene and toggles are saved in OBS settings;
+  there is no settings file.
+
+### Live show tools (1.0.27)
+
+- **Incoming chat and hand raises** — The Director page runs in a small local
+  wrapper page (loopback only). The wrapper listens to the VDO.Ninja iframe
+  events and shows incoming chat messages and hand raises in the chat log under
+  the show bar. Sent messages also appear there. This is best effort and needs
+  the loopback bridge; if it cannot start, the page runs directly and only
+  sending works. The log is not saved.
+- **Guest audio (OBS sources)** — The **Guest audio...** button opens a window to
+  set OBS volume (0-100%), local mute, and **Listen** for one guest at a time.
+  These change the OBS guest sources only, not the guest's microphone. **Listen**
+  sets OBS monitoring to Monitor Only for that guest and turns it off for the
+  other guests; pick a monitoring device in OBS Settings first. Guests need a
+  guest source in a scene before these controls work.
+- **Active speaker** — Highlights the guest who speaks loudest, using the audio
+  of the OBS guest sources and the VDO.Ninja highlight (`soloVideo`). Best
+  effort: it needs guest sources in a scene, and it only toggles the highlight
+  when the room state agrees.
+- **Check... (preflight)** — Lists problems before you go live: room not
+  running, guests muted or blinded, guests not in the output, guests with a Poor
+  connection, room without a password, Return Feed on, and OBS not streaming or
+  recording. During the show the dock shows the names of guests with a Poor
+  connection and puts one line in the banner when a connection turns Poor.
+- **Guest tally** — The dock sends a tally light to each guest through the
+  Director iframe: red when the guest is in the output scene or their OBS source
+  is in the program scene, green when their source is in the OBS preview scene,
+  off otherwise. It needs the loopback iframe bridge and OBS Studio Mode for the
+  green preview tally.
+
+### Per-guest ISO recording (1.0.28)
+
+- **ISO** — A menu in the show bar records each guest to its own local `.mkv`
+  file. Pick **Record ISO: <name>** to start one guest, or
+  **Stop all ISO recordings** to finalize every file. A guest needs an OBS guest
+  source (its `Guest Video Feed` source in a scene).
+- Each recording uses that guest source's video and audio. It does not use the
+  OBS main mix or the OBS recording encoders. Files are written to the OBS
+  recording folder as `iso_<name>_<date>-<time>.mkv` (OBS Simple Output folder,
+  or Advanced Output recording folder).
+- Video is H.264 (`libx264`, `preset=veryfast`, 4000 kbps) and audio is AAC
+  160 kbps, through the OBS `ffmpeg_output` type. Each recording adds its own
+  encoder, so CPU load grows with the number of guests.
+- A recording stops when the guest leaves, on Disconnect, on Terminate and on
+  plugin unload. Close OBS with the room still open only after stopping the
+  recordings if you need clean finalization. `.mkv` files remain readable after
+  a crash.
+- This uses a private OBS view and audio stream per guest, the same approach as
+  the Source Record plugin's Custom ffmpeg output. It needs `obs-ffmpeg`'s
+  `ffmpeg_output`, which OBS ships by default.
 
 ### Slot column in Director dock guest table
 

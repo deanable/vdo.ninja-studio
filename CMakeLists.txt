@@ -54,6 +54,8 @@ add_library(vdoninja-studio MODULE
     src/plugin-main.cpp
     src/core/RoomStateManager.cpp
     src/core/VdoBridge.cpp
+    src/core/LocalBridgeServer.cpp
+    src/core/GuestRecorder.cpp
     src/ui/DirectorDock.cpp
     src/ui/DirectorPreview.cpp
     src/ui/GuestWall.cpp
@@ -73,6 +75,8 @@ target_link_libraries(vdoninja-studio PRIVATE
     # Windows HTTPS stack: Qt in OBS has no TLS backend, so the API calls use
     # WinHTTP (src/core/WinHttpGet.hpp) instead of Qt Network.
     winhttp
+    # Loopback HTTP server for the Director iframe bridge (LocalBridgeServer).
+    ws2_32
     # BCryptGenRandom for the remote API key.
     bcrypt
 )

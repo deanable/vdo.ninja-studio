@@ -20,6 +20,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
 #include "core/RoomStateManager.hpp"
 #include "core/VdoUrlBuilder.hpp"
 #include "core/WinHttpGet.hpp"
+#include "core/LocalBridgeServer.hpp"
 
 #include <obs-module.h>
 #include <obs-frontend-api.h>
@@ -31,6 +32,8 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cctype>
+#include <initializer_list>
 #include <random>
 #include <set>
 #include <string>
@@ -86,13 +89,18 @@ VdoBridge::VdoBridge(RoomStateManager* roomState, QObject* parent)
     : QObject(parent)
     , roomState_(roomState)
     , http_(std::make_shared<HttpState>())
-    , pollTimer_(new QTimer(this)) {
+    , pollTimer_(new QTimer(this))
+    , eventTimer_(new QTimer(this)) {
     http_->roomState = roomState;
     pollTimer_->setInterval(kPollIntervalMs);
     connect(pollTimer_, &QTimer::timeout, this, [this]() {
         pollDetails();
         pollStats();
     });
+    // The loopback server collects iframe events on its own thread; drain them
+    // on the UI thread so the signals stay on the Qt thread.
+    eventTimer_->setInterval(150);
+    connect(eventTimer_, &QTimer::timeout, this, &VdoBridge::pollServerEvents);
 }
 
 VdoBridge::~VdoBridge() {
@@ -147,6 +155,26 @@ std::string VdoBridge::apiBaseUrl() const {
     return std::string(kApiServer) + "/" + bridgeApiKey_;
 }
 
+std::string VdoBridge::prepareBrowserUrl(const std::string& directorUrl) {
+    server_.reset();
+    eventTimer_->stop();
+
+    std::string iframeUrl = directorUrl;
+    iframeUrl += (directorUrl.find('?') == std::string::npos ? "?" : "&");
+    iframeUrl += "iframetarget=*";
+
+    server_ = std::make_unique<LocalBridgeServer>();
+    if (server_->start(iframeUrl)) {
+        eventTimer_->start();
+        blog(LOG_INFO, "[VdoBridge] Director page runs in the loopback iframe bridge");
+        return server_->pageUrl();
+    }
+    server_.reset();
+    blog(LOG_WARNING, "[VdoBridge] Loopback iframe bridge not available; "
+                      "incoming chat and guest tally are off");
+    return directorUrl;
+}
+
 bool VdoBridge::startDirector(const DirectorConfig& config) {
     if (directorSource_ != nullptr) {
         blog(LOG_WARNING, "[VdoBridge] Director bridge already active, stopping first");
@@ -178,9 +206,15 @@ bool VdoBridge::startDirector(const DirectorConfig& config) {
     blog(LOG_INFO, "[VdoBridge] Starting Director bridge for room: %s", config.roomName.c_str());
     blog(LOG_DEBUG, "[VdoBridge] Director URL: %s", logUrl.c_str());
 
+    // Embed the Director page in a local wrapper page when possible. The
+    // wrapper relays iframe events (incoming chat, hand raised) and lets the
+    // plugin send iframe-only commands (tally). If the local server fails,
+    // fall back to loading the Director URL directly as before.
+    const std::string browserUrl = prepareBrowserUrl(directorUrl);
+
     // Create browser_source settings
     obs_data_t* settings = obs_data_create();
-    obs_data_set_string(settings, "url", directorUrl.c_str());
+    obs_data_set_string(settings, "url", browserUrl.c_str());
     obs_data_set_int(settings, "width", 1920);
     obs_data_set_int(settings, "height", 1080);
     // Route page audio into OBS only. Never play guest sound through the
@@ -197,21 +231,28 @@ bool VdoBridge::startDirector(const DirectorConfig& config) {
         blog(LOG_ERROR, "[VdoBridge] Failed to create private browser_source "
                         "(browser_source type not found or obs-browser not loaded)");
         bridgeApiKey_.clear();
+        server_.reset();
+        eventTimer_->stop();
         return false;
     }
 
     blog(LOG_INFO, "[VdoBridge] Private browser_source created; API polling starts in %d ms",
          kPollIntervalMs);
     pollTimer_->start();
+    if (server_) {
+        eventTimer_->start();
+    }
     return true;
 }
 
 void VdoBridge::stopDirector() {
     pollTimer_->stop();
+    eventTimer_->stop();
     http_->detailsInFlight = false;
     http_->statsInFlight = false;
 
     if (!directorSource_) {
+        server_.reset();
         bridgeApiKey_.clear();
         return;
     }
@@ -229,6 +270,7 @@ void VdoBridge::stopDirector() {
 
     obs_source_release(directorSource_);
     directorSource_ = nullptr;
+    server_.reset();
     bridgeApiKey_.clear();
 
     blog(LOG_INFO, "[VdoBridge] Director bridge stopped");
@@ -263,12 +305,13 @@ void VdoBridge::setReturnFeedEnabled(bool enabled) {
     if (!directorSource_) {
         return;
     }
-    // Reload the director URL with or without &noaudio. OBS native audio
-    // routing (reroute_audio=true in startDirector) sends the page audio to
-    // the OBS mixer; &noaudio only stops local feedback.
+    // Reload the director page with or without &noaudio. The wrapper page is
+    // rebuilt so the embedded iframe gets the new URL, and iframe commands
+    // (tally) keep working after the reload.
     const std::string url = buildDirectorUrl(currentConfig_, bridgeApiKey_);
+    const std::string browserUrl = prepareBrowserUrl(url);
     obs_data_t* settings = obs_data_create();
-    obs_data_set_string(settings, "url", url.c_str());
+    obs_data_set_string(settings, "url", browserUrl.c_str());
     obs_source_update(directorSource_, settings);
     obs_data_release(settings);
 }
@@ -531,10 +574,147 @@ void VdoBridge::sendDirectorChatCommand(const std::string& target, const std::st
 }
 
 void VdoBridge::sendSceneStateCommand(bool visibility) {
-    // The remote API has no tally command. Tally is sent to guests through
-    // "sceneState" over the iframe API only, which this bridge does not use.
-    blog(LOG_DEBUG, "[VdoBridge] sendSceneStateCommand: not available through the remote API "
-                    "(visibility=%d)", visibility);
+    if (!hasIframeBridge()) {
+        blog(LOG_DEBUG, "[VdoBridge] sendSceneStateCommand: iframe bridge not active "
+                        "(visibility=%d)", visibility);
+        return;
+    }
+    nlohmann::json command = nlohmann::json::object();
+    command["sceneState"] = visibility;
+    sendIframeCommand(command);
+    blog(LOG_DEBUG, "[VdoBridge] sendSceneStateCommand: visibility=%d", visibility);
+}
+
+void VdoBridge::sendGuestTallyCommand(const std::string& target, int tally) {
+    if (target.empty()) {
+        return;
+    }
+    if (!hasIframeBridge()) {
+        blog(LOG_DEBUG, "[VdoBridge] sendGuestTallyCommand: iframe bridge not active "
+                        "(target=%s tally=%d)", target.c_str(), tally);
+        return;
+    }
+    const char* value = tally >= 2 ? "onair" : tally == 1 ? "standby" : "off";
+    sendIframeCommand(nlohmann::json{
+        {"action", "tallylight"},
+        {"target", target},
+        {"value", value},
+    });
+    blog(LOG_DEBUG, "[VdoBridge] sendGuestTallyCommand: target=%s tally=%s",
+         target.c_str(), value);
+}
+
+bool VdoBridge::hasIframeBridge() const {
+    return server_ && server_->running();
+}
+
+void VdoBridge::sendIframeCommand(const nlohmann::json& command) {
+    if (server_ && server_->running()) {
+        server_->enqueueCommand(command);
+    }
+}
+
+void VdoBridge::pollServerEvents() {
+    if (!server_) {
+        return;
+    }
+    const auto events = server_->takeEvents();
+    for (const auto& event : events) {
+        handleIframeEvent(event);
+    }
+}
+
+void VdoBridge::handleIframeEvent(const nlohmann::json& event) {
+    if (!event.is_object()) {
+        return;
+    }
+
+    auto firstString = [](const nlohmann::json& object,
+                          std::initializer_list<const char*> keys) -> std::string {
+        for (const char* key : keys) {
+            auto it = object.find(key);
+            if (it != object.end() && it->is_string()) {
+                return it->get<std::string>();
+            }
+        }
+        return {};
+    };
+
+    std::string action = jsonString(event, "action", "");
+    std::string lowerAction = action;
+    std::transform(lowerAction.begin(), lowerAction.end(), lowerAction.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+
+    // Sender: prefer the guest label known for the stream ID, then any name
+    // field sent with the event.
+    auto resolveSender = [this, &event, &firstString](const nlohmann::json& source) {
+        std::string streamId = firstString(source, {"streamID", "streamId", "streamid"});
+        if (streamId.empty()) {
+            streamId = firstString(event, {"streamID", "streamId", "streamid"});
+        }
+        if (!streamId.empty() && roomState_) {
+            auto guest = roomState_->getGuest(streamId);
+            if (guest && !guest->label.empty()) {
+                return guest->label;
+            }
+        }
+        std::string name = firstString(source, {"from", "name", "label", "sender", "user"});
+        if (name.empty()) {
+            name = firstString(event, {"from", "name", "label", "sender", "user"});
+        }
+        if (name.empty() && !streamId.empty()) {
+            name = streamId;
+        }
+        return name.empty() ? std::string("Guest") : name;
+    };
+
+    // Incoming chat: VDO.Ninja uses several shapes (gotChat object/string, or
+    // action "chat" with a value). Handle each one defensively.
+    const bool isChatKey = event.contains("gotChat") || event.contains("chat") ||
+                           lowerAction.find("chat") != std::string::npos;
+    if (isChatKey && lowerAction != "sendchat" && lowerAction != "senddirectorchat") {
+        const nlohmann::json* payload = &event;
+        if (event.contains("gotChat")) {
+            payload = &event["gotChat"];
+        } else if (event.contains("chat")) {
+            payload = &event["chat"];
+        } else if (event.contains("value")) {
+            payload = &event["value"];
+        }
+
+        std::string message;
+        std::string sender;
+        if (payload->is_string()) {
+            message = payload->get<std::string>();
+        } else if (payload->is_object()) {
+            message = firstString(*payload, {"message", "text", "value", "chat", "msg", "data"});
+            sender = resolveSender(*payload);
+        } else if (payload->is_array() && !payload->empty() && (*payload)[0].is_string()) {
+            message = (*payload)[0].get<std::string>();
+        }
+        if (message.empty()) {
+            return;
+        }
+        if (sender.empty()) {
+            sender = resolveSender(event);
+        }
+        emit chatReceived(QString::fromStdString(sender), QString::fromStdString(message));
+        return;
+    }
+
+    // Raise-hand notices. Ignore our own togglehand echo.
+    const bool isHand = lowerAction.find("hand") != std::string::npos || event.contains("gotHand");
+    if (isHand && lowerAction != "togglehand") {
+        bool raised = true;
+        if (event.contains("value") && event["value"].is_boolean()) {
+            raised = event["value"].get<bool>();
+        } else if (lowerAction.find("lower") != std::string::npos ||
+                   lowerAction.find("down") != std::string::npos) {
+            raised = false;
+        }
+        const std::string sender = resolveSender(event);
+        emit handRaised(QString::fromStdString(sender), raised);
+    }
 }
 
 void VdoBridge::pollDetails() {

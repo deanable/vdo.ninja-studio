@@ -36,10 +36,16 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
 #include <QtWidgets/QCheckBox>
 #include <QtCore/QSettings>
 #include <QtCore/QTimer>
+#include <QtCore/QStringList>
+#include <atomic>
+#include <memory>
 #include <vector>
 #include <string>
 #include <set>
 #include <unordered_map>
+
+class QPlainTextEdit;
+class GuestRecorder;
 
 #include "sources/VdoGuestSource.hpp"
 
@@ -62,6 +68,9 @@ public:
 
     // Guest list accessor
     std::vector<VdoGuestSourceData> getGuestData() const;
+
+    /// @brief Recompute guest tally lights (program/preview/output) and send changes.
+    void refreshTallies();
 
 signals:
     void guestJoined(const std::string& streamId, const std::string& label);
@@ -123,6 +132,28 @@ private:
     QCheckBox* hidePageCheck_ = nullptr;
     QLineEdit* chatEdit_ = nullptr;
     QCheckBox* chatToGuestCheck_ = nullptr;
+    QPlainTextEdit* chatLog_ = nullptr;
+
+    // Active speaker highlight (from OBS guest source audio)
+    struct SpeakerMeter {
+        obs_volmeter_t* meter = nullptr;
+        std::atomic<float> peakDb{-100.0f};
+    };
+    QCheckBox* activeSpeakerCheck_ = nullptr;
+    QTimer* speakerTimer_ = nullptr;
+    std::unordered_map<std::string, SpeakerMeter*> speakerMeters_;
+    std::unordered_map<std::string, qint64> speakerToggledAt_;
+    std::string highlightedSpeaker_;
+
+    // Preflight and live alerts
+    QLabel* alertLabel_ = nullptr;
+    std::unordered_map<std::string, QString> lastHealth_;
+
+    // Last tally sent per guest (0 off, 1 preview, 2 live)
+    std::unordered_map<std::string, int> guestTally_;
+
+    // Per-guest local ISO recording (OBS guest source -> own .mkv file)
+    std::unique_ptr<GuestRecorder> recorder_;
 
     // Layout preview thumbnails (mixer layouts 1-8 and the auto layout)
     QWidget* layoutBar_ = nullptr;
@@ -174,6 +205,15 @@ private:
     void saveShow(const QString& group, QComboBox* combo);
     void loadShow(const QString& group, QComboBox* combo, bool full);
     void onUndoRemove();
+    void sendChatText(const QString& text, bool fromQuickButton);
+    void appendChatLine(const QString& line);
+    void onOpenGuestAudio();
+    void onSpeakerTick();
+    void clearSpeakerMeters();
+    void updateLiveAlerts();
+    QStringList collectPreflightIssues() const;
+    void toggleIsoForGuest(const std::string& streamId);
+    void stopAllIso();
 
 private slots:
     void onConnect();

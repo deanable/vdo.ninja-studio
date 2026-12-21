@@ -585,6 +585,143 @@ void VdoGuestSourceManager::forEachInstance(
     }
 }
 
+// ===== Local OBS audio control for one guest =====
+
+namespace {
+
+bool instanceMatchesStream(const VdoGuestSourceInstance* instance, const std::string& streamId) {
+    if (!instance || !instance->source || streamId.empty()) {
+        return false;
+    }
+    return instance->videoStreamId == streamId || instance->audioStreamId == streamId;
+}
+
+} // namespace
+
+obs_source_t* VdoGuestSourceManager::getGuestSource(const std::string& streamId) const {
+    std::lock_guard<std::mutex> lock(mutex);
+    for (const auto* instance : instances) {
+        if (instanceMatchesStream(instance, streamId)) {
+            return instance->source;
+        }
+    }
+    return nullptr;
+}
+
+VdoGuestSourceManager::GuestSourceAudioState VdoGuestSourceManager::getGuestSourceAudioState(
+    const std::string& streamId) const {
+    GuestSourceAudioState state;
+    std::lock_guard<std::mutex> lock(mutex);
+    for (const auto* instance : instances) {
+        if (!instanceMatchesStream(instance, streamId)) {
+            continue;
+        }
+        obs_source_t* source = instance->source;
+        state.found = true;
+        state.volumePercent = obs_source_get_volume(source) * 100.0f;
+        state.muted = obs_source_muted(source);
+        state.monitorOnly =
+            obs_source_get_monitoring_type(source) == OBS_MONITORING_TYPE_MONITOR_ONLY;
+        break;
+    }
+    return state;
+}
+
+bool VdoGuestSourceManager::setGuestSourceVolumePercent(const std::string& streamId,
+                                                        int volumePercent) {
+    const float clamped = std::max(0, std::min(volumePercent, 100)) / 100.0f;
+    bool matched = false;
+    std::lock_guard<std::mutex> lock(mutex);
+    for (auto* instance : instances) {
+        if (!instanceMatchesStream(instance, streamId)) {
+            continue;
+        }
+        obs_source_set_volume(instance->source, clamped);
+        matched = true;
+    }
+    return matched;
+}
+
+bool VdoGuestSourceManager::setGuestSourceMuted(const std::string& streamId, bool muted) {
+    bool matched = false;
+    std::lock_guard<std::mutex> lock(mutex);
+    for (auto* instance : instances) {
+        if (!instanceMatchesStream(instance, streamId)) {
+            continue;
+        }
+        obs_source_set_muted(instance->source, muted);
+        matched = true;
+    }
+    return matched;
+}
+
+bool VdoGuestSourceManager::setGuestSourceMonitorOnly(const std::string& streamId,
+                                                      bool monitorOnly) {
+    bool matched = false;
+    std::lock_guard<std::mutex> lock(mutex);
+    for (auto* instance : instances) {
+        if (!instanceMatchesStream(instance, streamId)) {
+            continue;
+        }
+        obs_source_set_monitoring_type(
+            instance->source,
+            monitorOnly ? OBS_MONITORING_TYPE_MONITOR_ONLY : OBS_MONITORING_TYPE_NONE);
+        matched = true;
+    }
+    return matched;
+}
+
+void VdoGuestSourceManager::clearOtherGuestMonitors(const std::string& keepStreamId) {
+    std::lock_guard<std::mutex> lock(mutex);
+    for (auto* instance : instances) {
+        if (!instance || !instance->source || instance->videoStreamId == keepStreamId) {
+            continue;
+        }
+        if (obs_source_get_monitoring_type(instance->source) == OBS_MONITORING_TYPE_MONITOR_ONLY) {
+            obs_source_set_monitoring_type(instance->source, OBS_MONITORING_TYPE_NONE);
+        }
+    }
+}
+
+bool VdoGuestSourceManager::isGuestSourceShowing(const std::string& streamId) const {
+    bool showing = false;
+    std::lock_guard<std::mutex> lock(mutex);
+    for (const auto* instance : instances) {
+        if (!instanceMatchesStream(instance, streamId)) {
+            continue;
+        }
+        if (obs_source_showing(instance->source)) {
+            showing = true;
+            break;
+        }
+    }
+    return showing;
+}
+
+bool VdoGuestSourceManager::isGuestSourceInScene(const std::string& streamId,
+                                                 obs_source_t* scene) const {
+    if (!scene) {
+        return false;
+    }
+    obs_scene_t* sceneData = obs_scene_from_source(scene);
+    if (!sceneData) {
+        return false;
+    }
+    bool found = false;
+    std::lock_guard<std::mutex> lock(mutex);
+    for (const auto* instance : instances) {
+        if (!instanceMatchesStream(instance, streamId)) {
+            continue;
+        }
+        const char* name = obs_source_get_name(instance->source);
+        if (name && obs_scene_find_source_recursive(sceneData, name)) {
+            found = true;
+            break;
+        }
+    }
+    return found;
+}
+
 static const char* guestTypeGetName(void* type_data);
 static void* guestSourceCreate(obs_data_t* settings, obs_source_t* source);
 static void guestSourceDestroy(void* data);

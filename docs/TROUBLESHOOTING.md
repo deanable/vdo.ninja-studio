@@ -101,6 +101,57 @@ means the hidden director page is not connected to the API yet, or the
 computer cannot reach `https://api.vdo.ninja`.
 Check network access and the room name. Polling repeats every 2500 ms.
 
+### Incoming chat or guest tally does not work
+
+The plugin runs the Director page in a loopback iframe wrapper (`127.0.0.1`).
+Check the log for:
+
+- `[VdoBridge] Director page runs in the loopback iframe bridge` — active.
+- `[VdoBridge] Loopback iframe bridge not available; incoming chat and guest
+  tally are off` — the page loads directly. The HTTP API still works, but
+  incoming chat and tally do not.
+- `[LocalBridgeServer] listening on 127.0.0.1:<port>` — server started.
+
+Incoming chat and hand raises are best effort: the wrapper forwards chat and
+hand iframe events, and the dock parses several event shapes. If a host sends a
+different shape, the message is not shown. The chat log is not saved.
+Tally needs OBS Studio Mode for the green preview state; without it the guest
+is red when in the output or program scene, otherwise off.
+
+### Guest audio controls are disabled
+
+**Guest audio...** acts on OBS guest sources (the `Guest Video Feed` source in a
+scene), not on VDO.Ninja. Add the guest feed to a scene first. **Listen** sets
+OBS monitoring to Monitor Only; select an audio monitoring device in OBS
+Settings > Audio first.
+
+### Active speaker does not highlight the guest
+
+Active speaker uses the audio of the OBS guest sources and the VDO.Ninja
+highlight (`soloVideo` toggle). It needs guest sources in a scene, and it only
+toggles when the polled `featured` state differs and not more than once per
+3 seconds. It is best effort.
+
+### ISO recording does not start or files are missing
+
+The **ISO** menu needs an OBS guest source for the guest: add its
+`Guest Video Feed` source to a scene first. Check the log for:
+
+- `[GuestRecorder] ISO recording started guest=<name> file=<path> (WxH)`
+- `[GuestRecorder] ISO recording stopped guest=<name> file=<path>`
+
+The banner shows the reason when start fails: no OBS guest source, OBS video or
+audio not ready, no video size yet, no recording folder, `ffmpeg_output` not
+available, or an `ffmpeg_output` start error. OBS ships `ffmpeg_output` in
+`obs-ffmpeg` by default.
+
+Files go to the OBS recording folder (`SimpleOutput/FilePath` in Simple mode,
+`AdvOut/RecFilePath` in Advanced mode), with fallback `~/Videos`. The file name is
+`iso_<guest name>_<date>-<time>.mkv`. Each recording uses libx264 at 4000 kbps
+and AAC at 160 kbps, so CPU use grows with guest count. Stopping a recording can
+wait up to 5 seconds before a forced stop; the `.mkv` stays readable after a
+forced stop or crash.
+
 ### A load error remains after uninstall
 
 Run the uninstaller from Windows Settings or Apps. It deletes the DLL, the
@@ -143,8 +194,8 @@ These are recorded as found while documenting. They were last reviewed against 1
    The file body is inside `#ifdef _WIN32`, and the plugin is built for
    Windows only.
 
-7. **The hidden director page does not add tally state.**
-   Tally shown in the dock is `Green` when a guest source is shown in the
-   current scene (`onSceneChanged` sets it to 1), `Off` otherwise, and `Red`
-   only when the room state reports `isInProgram`. The remote API has no
-   tally command, so `sendSceneStateCommand` only logs.
+7. **Tally to guests is best effort.**
+   Since 1.0.27 the dock sends a per-guest `tallylight` iframe command
+   (`onair`/`standby`/`off`) when the guest's output state or OBS program/preview
+   scene membership changes. It needs the loopback iframe bridge. The old cached
+   `VdoGuestSourceData.tally` update in `onSceneChanged` is still 1/0 only.

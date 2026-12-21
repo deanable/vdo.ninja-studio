@@ -1,7 +1,7 @@
 {
   "name": "vdoninja-studio",
   "description": "VDO.Ninja Studio - Native OBS plugin for VDO.Ninja remote guest production",
-  "version": "1.0.26",
+  "version": "1.0.28",
   "author": "Wednesday Solutions",
   "homepage": "https://vdo.ninja",
   "email": "hello@wednesday.is",

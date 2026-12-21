@@ -32,6 +32,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
 
 class QTimer;
 class RoomStateManager;
+class LocalBridgeServer;
 
 /// @brief Configuration for the VDO.Ninja Director bridge
 struct DirectorConfig {
@@ -102,6 +103,16 @@ signals:
     /// Emitted just before the Director source is released.
     void directorStopping();
 
+    /// Emitted when the Director page reports an incoming chat message.
+    /// @param sender Guest name or stream ID ("Guest" when unknown)
+    /// @param message Chat text
+    void chatReceived(const QString& sender, const QString& message);
+
+    /// Emitted when the Director page reports a raised or lowered hand.
+    /// @param sender Guest name or stream ID
+    /// @param raised true = hand up, false = hand down
+    void handRaised(const QString& sender, bool raised);
+
 public:
 
     // ===== Outbound commands (VDO.Ninja remote API) =====
@@ -166,7 +177,8 @@ public:
 
     /// @brief Send a chat message to everyone in the room.
     /// @param message Chat text (sent as the command value).
-    /// @note The API has no incoming chat; the dock shows sent messages only.
+    /// @note Incoming chat comes from the embedded Director page when the
+    ///       loopback iframe bridge is active (chatReceived signal).
     void sendChatCommand(const std::string& message);
 
     /// @brief Send a director chat overlay to one guest.
@@ -176,10 +188,19 @@ public:
 
     /// @brief Send the room-wide tally/visibility state
     /// @param visibility true = live
-    /// @note VDO.Ninja delivers tally through the per-guest "sceneState" message,
-    ///       which the remote API does not expose. Kept for API compatibility;
-    ///       currently logs that the action is not available.
+    /// @note Uses the iframe command "sceneState". It is sent only when the
+    ///       loopback iframe bridge is active; the HTTP API has no tally call.
     void sendSceneStateCommand(bool visibility);
+
+    /// @brief Send a tally light state to one guest through the Director iframe.
+    /// @param target Guest stream ID
+    /// @param tally 2 = live (onair), 1 = preview (standby), 0 = off
+    /// @note Uses the iframe action "tallylight". No effect when the loopback
+    ///       iframe bridge is not active (log only).
+    void sendGuestTallyCommand(const std::string& target, int tally);
+
+    /// @brief True while the Director page runs inside the loopback iframe wrapper.
+    bool hasIframeBridge() const;
 
 private:
     /// State shared with the HTTP worker threads.
@@ -202,8 +223,10 @@ private:
     std::string bridgeApiKey_;                ///< Unique API key for this bridge session
     DirectorConfig currentConfig_;            ///< Current Director configuration
     std::shared_ptr<HttpState> http_;         ///< Shared state for the HTTP workers
+    std::unique_ptr<LocalBridgeServer> server_; ///< Loopback wrapper for iframe events/commands
 
     QTimer* pollTimer_ = nullptr;             ///< Timer for getDetails/getStats polling
+    QTimer* eventTimer_ = nullptr;            ///< Timer for iframe events from the wrapper
 
     /// @brief Build Director URL with room name, password and API key
     std::string buildDirectorUrl(const DirectorConfig& config, const std::string& apiKey) const;
@@ -214,6 +237,11 @@ private:
     /// @brief Base URL of the remote API for this session, e.g.
     ///        "https://api.vdo.ninja/<apiKey>" (empty when stopped)
     std::string apiBaseUrl() const;
+
+    /// @brief Start the loopback iframe wrapper for a Director URL.
+    /// @return Browser URL to load: the wrapper page, or the Director URL when
+    ///         the loopback server cannot start.
+    std::string prepareBrowserUrl(const std::string& directorUrl);
 
     /// @brief Send one command to the remote API
     /// @param action API action name, e.g. "mic"
@@ -231,6 +259,15 @@ private:
 
     /// @brief Request getStats and apply the result to RoomStateManager
     void pollStats();
+
+    /// @brief Queue one postMessage command for the Director iframe
+    void sendIframeCommand(const nlohmann::json& command);
+
+    /// @brief Drain events posted by the wrapper page and emit signals
+    void pollServerEvents();
+
+    /// @brief Parse one iframe event (chat / hand) and emit the matching signal
+    void handleIframeEvent(const nlohmann::json& event);
 
     /// @brief Apply the "inbound" part of a getStats answer to RoomStateManager
     /// @param inbound Object keyed by stream ID, each with resolution and bitrate
