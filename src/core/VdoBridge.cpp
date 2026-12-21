@@ -164,15 +164,19 @@ std::string VdoBridge::prepareBrowserUrl(const std::string& directorUrl) {
     iframeUrl += "iframetarget=*";
 
     server_ = std::make_unique<LocalBridgeServer>();
+    std::string browserUrl = directorUrl;
     if (server_->start(iframeUrl)) {
         eventTimer_->start();
         blog(LOG_INFO, "[VdoBridge] Director page runs in the loopback iframe bridge");
-        return server_->pageUrl();
+        browserUrl = server_->pageUrl();
+    } else {
+        server_.reset();
+        blog(LOG_WARNING, "[VdoBridge] Loopback iframe bridge not available; "
+                          "incoming chat and guest tally are off");
     }
-    server_.reset();
-    blog(LOG_WARNING, "[VdoBridge] Loopback iframe bridge not available; "
-                      "incoming chat and guest tally are off");
-    return directorUrl;
+    // The page starts fresh, so any cached iframe state must be sent again.
+    emit directorPageReloaded();
+    return browserUrl;
 }
 
 bool VdoBridge::startDirector(const DirectorConfig& config) {
@@ -239,9 +243,6 @@ bool VdoBridge::startDirector(const DirectorConfig& config) {
     blog(LOG_INFO, "[VdoBridge] Private browser_source created; API polling starts in %d ms",
          kPollIntervalMs);
     pollTimer_->start();
-    if (server_) {
-        eventTimer_->start();
-    }
     return true;
 }
 
@@ -573,18 +574,6 @@ void VdoBridge::sendDirectorChatCommand(const std::string& target, const std::st
     sendApiCommand("sendDirectorChat", target, message);
 }
 
-void VdoBridge::sendSceneStateCommand(bool visibility) {
-    if (!hasIframeBridge()) {
-        blog(LOG_DEBUG, "[VdoBridge] sendSceneStateCommand: iframe bridge not active "
-                        "(visibility=%d)", visibility);
-        return;
-    }
-    nlohmann::json command = nlohmann::json::object();
-    command["sceneState"] = visibility;
-    sendIframeCommand(command);
-    blog(LOG_DEBUG, "[VdoBridge] sendSceneStateCommand: visibility=%d", visibility);
-}
-
 void VdoBridge::sendGuestTallyCommand(const std::string& target, int tally) {
     if (target.empty()) {
         return;
@@ -609,7 +598,7 @@ bool VdoBridge::hasIframeBridge() const {
 }
 
 void VdoBridge::sendIframeCommand(const nlohmann::json& command) {
-    if (server_ && server_->running()) {
+    if (hasIframeBridge()) {
         server_->enqueueCommand(command);
     }
 }
@@ -640,8 +629,7 @@ void VdoBridge::handleIframeEvent(const nlohmann::json& event) {
         return {};
     };
 
-    std::string action = jsonString(event, "action", "");
-    std::string lowerAction = action;
+    std::string lowerAction = jsonString(event, "action", "");
     std::transform(lowerAction.begin(), lowerAction.end(), lowerAction.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 
@@ -705,14 +693,34 @@ void VdoBridge::handleIframeEvent(const nlohmann::json& event) {
     // Raise-hand notices. Ignore our own togglehand echo.
     const bool isHand = lowerAction.find("hand") != std::string::npos || event.contains("gotHand");
     if (isHand && lowerAction != "togglehand") {
+        const nlohmann::json* payload = &event;
+        if (event.contains("gotHand")) {
+            payload = &event["gotHand"];
+        }
         bool raised = true;
-        if (event.contains("value") && event["value"].is_boolean()) {
+        auto readBool = [](const nlohmann::json& object, const char* key, bool& out) {
+            auto it = object.find(key);
+            if (it != object.end() && it->is_boolean()) {
+                out = it->get<bool>();
+                return true;
+            }
+            return false;
+        };
+        if (payload->is_object()) {
+            if (!readBool(*payload, "raised", raised) &&
+                !readBool(*payload, "value", raised)) {
+                readBool(*payload, "hand", raised);
+            }
+        } else if (payload->is_string()) {
+            raised = payload->get<std::string>() != "false";
+        } else if (event.contains("value") && event["value"].is_boolean()) {
             raised = event["value"].get<bool>();
-        } else if (lowerAction.find("lower") != std::string::npos ||
-                   lowerAction.find("down") != std::string::npos) {
+        }
+        if (lowerAction.find("lower") != std::string::npos ||
+            lowerAction.find("down") != std::string::npos) {
             raised = false;
         }
-        const std::string sender = resolveSender(event);
+        const std::string sender = resolveSender(payload->is_object() ? *payload : event);
         emit handRaised(QString::fromStdString(sender), raised);
     }
 }

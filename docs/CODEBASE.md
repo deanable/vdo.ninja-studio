@@ -271,7 +271,6 @@ Command wrappers:
 | `sendSoloVideoCommand(target)` | target not empty | `soloVideo/<target>/null` (toggle) |
 | `sendLayoutCommand(layout)` | layout 0..8 | `layout/null/false` for 0, else `layout/null/<n>` |
 | `sendBitrateCommand(target, kbps)` | kbps >= 0; target empty or `*` | `bitrate/null/<kbps>`, or `bitrate/null/true` when kbps is 0 |
-| `sendSceneStateCommand(visibility)` | iframe bridge active | iframe message `{sceneState: visibility}` |
 | `sendGuestTallyCommand(target, tally)` | target not empty | iframe message `{action:"tallylight", target, value: onair\|standby\|off}` |
 | `sendChatCommand(message)` | message not empty | `sendChat/null/<message>` |
 | `sendDirectorChatCommand(target, message)` | target and message not empty | `sendDirectorChat/<target>/<message>` |
@@ -329,9 +328,11 @@ bitrate to all incoming streams, so a single guest cannot be targeted.
 ### Iframe wrapper and incoming events (1.0.27)
 
 `prepareBrowserUrl(directorUrl)` stops the old `LocalBridgeServer` and event
- timer, starts a new server with `<directorUrl>&iframetarget=*`, and returns the
-loopback page URL. When the server cannot start, the Director URL is returned
-and the bridge works as before (no incoming chat or tally). Called from
+ timer, starts a new server with `<directorUrl>&iframetarget=*`, starts
+`eventTimer_`, and returns the loopback page URL. When the server cannot start,
+the Director URL is returned and the bridge works as before (no incoming chat
+or tally). It emits `directorPageReloaded()` because the wrapper page is new
+and cached iframe state (tally) must be sent again. Called from
 `startDirector()` and from `setReturnFeedEnabled()`, so a Return Feed reload
 keeps the wrapper.
 
@@ -344,6 +345,9 @@ keeps the wrapper.
   `Guest`. Emits `chatReceived(sender, message)` or
   `handRaised(sender, raised)`. Outgoing `sendChat`/`sendDirectorChat` echoes are
   skipped.
+- Signals: `directorStopping()`, `chatReceived(sender, message)`,
+  `handRaised(sender, raised)` and `directorPageReloaded()`. The dock clears
+  `guestTally_` and calls `refreshTallies()` on `directorPageReloaded()`.
 
 ## `src/core/GuestRecorder.hpp` / `.cpp`
 
@@ -365,11 +369,15 @@ Custom ffmpeg output:
   `preset=veryfast`, `video_bitrate` = 4000, `gop_size` = 120, `audio_encoder` =
   `aac`, `audio_bitrate` = 160. `obs_output_set_media(output, video, audio)`,
   `obs_output_set_mixers(output, 1)`, then `obs_output_start(output)`.
-- Stop order: `obs_output_stop` (then wait, up to 5 s, then `obs_output_force_stop`),
-  `obs_output_release`, `audio_output_close`, `obs_source_dec_showing`,
-  `obs_view_set_source(view, 1, nullptr)`, `obs_view_remove`, `obs_view_destroy`,
-  release the weak source. `closing` is set first so the audio callback goes
-  silent.
+- Stop is non-blocking. `obs_output_stop` asks OBS to stop and returns at once.
+  `closing` is set first so the audio callback goes silent. A UI timer calls
+  `poll()` every 100 ms on the OBS UI thread. `poll()` finalizes each stopped
+  recording in this order: `obs_output_release`, `audio_output_close`,
+  `obs_source_dec_showing`, `obs_view_set_source(view, 1, nullptr)`,
+  `obs_view_remove`, `obs_view_destroy`, release the weak source. If OBS has not
+  stopped an output after 1 s, `poll()` calls `obs_output_force_stop` once and
+  logs a warning after another 3 s. `shutdown()` is the only blocking stop and
+  runs on unload; it waits up to 3 s in total, then releases what is left.
 
 Manager methods:
 
@@ -377,15 +385,22 @@ Manager methods:
   and audio, makes a unique `iso_<label>_<yyyyMMdd-HHmmss>.mkv` path in
   `recordingDirectory()`, builds the pipeline. On failure it clears up, deletes
   a partial file and returns the reason in `error`.
-- `stop(streamId)`: finalizes the file for one guest.
-- `stopAll()`: stops every recording.
-- `isRecording(streamId)`, `recordingPath(streamId)`, `activeCount()`.
+- `stop(streamId)`: asks OBS to stop one guest's recording and returns at once.
+  `isRecording()` is false at once. The file closes on the next `poll()`.
+- `stopAll()`: asks OBS to stop every recording and returns at once.
+- `poll()`: finalizes recordings that OBS has stopped. Call from a UI timer.
+- `shutdown()`: stops everything and waits (bounded, about 3 s) for the files
+  to close. Used by the destructor on unload.
+- `isRecording(streamId)`, `activeCount()`: count only recordings that are not
+  stopping yet.
 - `recordingDirectory()`: OBS profile recording folder (`Output/Mode` Advanced ->
   `AdvOut/RecFilePath`, else `SimpleOutput/FilePath`; fallback `~/Videos`).
   Creates the folder with `QDir::mkpath`.
 
 The `Recording` struct holds `streamId`, `label`, `path`, `weakSource`, `view`,
-`video`, `audio`, `output`, `showingInc` and `closing`.
+`video`, `audio`, `output`, `showingInc`, `closing`, and the stop state
+(`stopRequested`, `stopRequestedNs`, `forceStopSent`, `forceStopSentNs`,
+`slowLogged`).
 
 ## `src/core/LocalBridgeServer.hpp` / `.cpp`
 
@@ -397,15 +412,19 @@ Loopback HTTP server that wraps the Director page in an iframe.
   URL (`allow="camera; microphone; autoplay; display-capture; fullscreen; ..."`)
   and a script. The script listens to `message` events from the iframe only
   (same origin and source), filters for chat/hand events, POSTs them to
-  `/event`, and polls `/poll` every 250 ms to `postMessage` queued commands to
-  the iframe.
-- `POST /event?token=...` stores a JSON object event (up to 100 events).
-- `GET /poll?token=...` returns and clears the queued commands as a JSON array.
+  `/event`, and polls `/poll` every 250 ms (one poll at a time) to
+  `postMessage` queued commands to the iframe.
+- `POST /event?token=...` stores a JSON object event (up to 100 events; oldest
+  dropped).
+- `GET /poll?token=...` returns and clears the queued commands as a JSON array
+  (up to 200 commands; oldest dropped).
+- Requests use 500 ms socket timeouts and a 100 ms accept select.
 - `enqueueCommand(json)` adds a command (UI thread). `takeEvents()` drains the
   events (UI thread, from VdoBridge's `eventTimer_`).
-- `stop()` closes the socket, joins the thread and clears the port. The server
-  thread never touches Qt or libobs objects. Linking needs `ws2_32` (see
-  `CMakeLists.txt`).
+- `stop()` closes the listen socket, calls `shutdown()` on the active client so
+  a blocked `recv()` returns, joins the thread, clears the queues and clears
+  the port, token and page. The server thread never touches Qt or libobs
+  objects. Linking needs `ws2_32` (see `CMakeLists.txt`).
 
 ---
 
@@ -606,8 +625,7 @@ Local OBS audio and tally helpers (1.0.27):
 - `setGuestSourceMonitorOnly(streamId, on)`: `obs_source_set_monitoring_type`
   `MONITOR_ONLY` or `NONE`.
 - `clearOtherGuestMonitors(keepStreamId)`: turns `MONITOR_ONLY` off on every
-  other guest source.
-- `isGuestSourceShowing(streamId)`: `obs_source_showing` on a matching source.
+  other guest source (matches video or audio stream ID).
 - `isGuestSourceInScene(streamId, scene)`: `obs_scene_find_source_recursive`
   with the parent source name.
 
@@ -924,8 +942,9 @@ The guest page has a second row (`showRow`) above the layout row:
   `GuestRecorder::start/stop`, needs `getGuestSource(streamId)`, and writes the
   result or error to the banner. Started recordings also add a chat-log line
   with the file path. `stopAllIso()` runs on Disconnect and Terminate;
-  `onGuestLeft()` stops that guest's recording; the destructor calls
-  `recorder_->stopAll()`.
+  `onGuestLeft()` stops that guest's recording. Both return at once;
+  `isoTimer_` (100 ms) calls `recorder_->poll()` to close stopped files. The
+  destructor stops `isoTimer_` and calls `recorder_->shutdown()`.
 - `onOpenGuestAudio()` opens a modal dialog with one row per room guest:
   **Volume** (slider 0-100 %, calls `VdoGuestSourceManager::setGuestSourceVolumePercent`),
   **Local mute** (`setGuestSourceMuted`) and **Listen**

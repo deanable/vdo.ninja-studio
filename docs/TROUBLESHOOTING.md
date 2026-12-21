@@ -139,6 +139,9 @@ The **ISO** menu needs an OBS guest source for the guest: add its
 
 - `[GuestRecorder] ISO recording started guest=<name> file=<path> (WxH)`
 - `[GuestRecorder] ISO recording stopped guest=<name> file=<path>`
+- `[GuestRecorder] ISO recording stop is slow guest=<name> file=<path>`: OBS
+  did not stop the output 1 s after the stop request (forced stop) and 3 s
+  after that. The dock stays responsive and keeps checking the output.
 
 The banner shows the reason when start fails: no OBS guest source, OBS video or
 audio not ready, no video size yet, no recording folder, `ffmpeg_output` not
@@ -148,9 +151,10 @@ available, or an `ffmpeg_output` start error. OBS ships `ffmpeg_output` in
 Files go to the OBS recording folder (`SimpleOutput/FilePath` in Simple mode,
 `AdvOut/RecFilePath` in Advanced mode), with fallback `~/Videos`. The file name is
 `iso_<guest name>_<date>-<time>.mkv`. Each recording uses libx264 at 4000 kbps
-and AAC at 160 kbps, so CPU use grows with guest count. Stopping a recording can
-wait up to 5 seconds before a forced stop; the `.mkv` stays readable after a
-forced stop or crash.
+and AAC at 160 kbps, so CPU use grows with guest count. Stop returns at once;
+the file closes after OBS stops the output (checked every 100 ms). If OBS has
+not stopped the output after 1 s, the dock forces the stop without blocking the
+dock. The `.mkv` stays readable after a forced stop or crash.
 
 ### A load error remains after uninstall
 

@@ -363,7 +363,10 @@ page runs inside a loopback iframe wrapper (1.0.27):
   polls `GET /poll` for queued commands.
 - `VdoBridge` drains events on `eventTimer_` (150 ms) and emits `chatReceived`
   and `handRaised`. It queues tally commands as iframe actions (`tallylight`
-  with `onair`/`standby`/`off`, and `sceneState`).
+  with `onair`/`standby`/`off`). A Return Feed change rebuilds the wrapper page
+  and emits `directorPageReloaded`, so the dock sends every tally again.
+- `LocalBridgeServer::stop()` cuts the active request, so stopping the bridge or
+  reloading the page does not wait on the server thread.
 - If the server cannot start, the Director URL loads directly and incoming chat
   and tally are off.
 
@@ -399,7 +402,10 @@ copies the guest source audio (`obs_source_get_audio_mix`), and an
 `ffmpeg_output` output that encodes libx264 video and AAC audio into an `.mkv`
 file (`obs_output_set_media`, `obs_output_set_mixers`). Files go to the OBS
 recording folder. The dock stops a guest's recording when the guest leaves, and
-stops all on disconnect, terminate, destructor and plugin unload.
+stops all on disconnect and terminate. Stop calls do not wait on the OBS UI
+thread: they only call `obs_output_stop`. A 100 ms UI timer calls `poll()` to
+release each output and close its file after OBS reports that it has stopped.
+`shutdown()` is the only blocking stop and runs on unload.
 
 ## 10. Logging
 

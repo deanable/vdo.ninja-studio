@@ -40,6 +40,10 @@ namespace {
 constexpr size_t kMaxHeaderBytes = 16 * 1024;
 constexpr size_t kMaxBodyBytes = 16 * 1024;
 constexpr size_t kMaxQueuedEvents = 100;
+constexpr size_t kMaxQueuedCommands = 200;
+constexpr uintptr_t kNoSocket = ~static_cast<uintptr_t>(0);
+constexpr DWORD kSocketTimeoutMs = 500;
+constexpr long kSelectTimeoutUs = 100 * 1000;
 
 std::string lowerCopy(std::string text) {
     std::transform(text.begin(), text.end(), text.begin(),
@@ -162,14 +166,15 @@ bool LocalBridgeServer::start(const std::string& iframeUrl) {
         "if(!isChat&&!isHand)return;"
         "post('/event',d);"
         "});"
-        "setInterval(function(){"
+        "var polling=false;"
+        "setInterval(function(){if(polling)return;polling=true;"
         "fetch('/poll?token='+encodeURIComponent(token),{cache:'no-store'})"
         ".then(function(r){return r.ok?r.json():[];})"
-        ".then(function(cmds){if(!Array.isArray(cmds))return;"
+        ".then(function(cmds){polling=false;if(!Array.isArray(cmds))return;"
         "for(var i=0;i<cmds.length;i++){"
         "try{frame.contentWindow.postMessage(cmds[i],origin);}"
         "catch(err){try{frame.contentWindow.postMessage(cmds[i],'*');}catch(e2){}}"
-        "}}).catch(function(){});"
+        "}}).catch(function(){polling=false;});"
         "},250);"
         "})();</script></body></html>";
 
@@ -202,6 +207,9 @@ bool LocalBridgeServer::start(const std::string& iframeUrl) {
         blog(LOG_WARNING, "[LocalBridgeServer] listen() failed: %d", WSAGetLastError());
         closesocket(sock);
         WSACleanup();
+        port_ = 0;
+        token_.clear();
+        page_.clear();
         return false;
     }
 
@@ -218,23 +226,36 @@ bool LocalBridgeServer::start(const std::string& iframeUrl) {
 }
 
 void LocalBridgeServer::stop() {
-    if (!running_.exchange(false)) {
-        if (listenSocket_ != ~static_cast<uintptr_t>(0)) {
-            closesocket(static_cast<SOCKET>(listenSocket_));
-            listenSocket_ = ~static_cast<uintptr_t>(0);
-            WSACleanup();
-        }
-        return;
-    }
-    if (listenSocket_ != ~static_cast<uintptr_t>(0)) {
+    const bool wasRunning = running_.exchange(false);
+    const bool hadSocket = listenSocket_ != kNoSocket;
+    if (hadSocket) {
         closesocket(static_cast<SOCKET>(listenSocket_));
-        listenSocket_ = ~static_cast<uintptr_t>(0);
+        listenSocket_ = kNoSocket;
     }
-    if (thread_.joinable()) {
-        thread_.join();
+    if (wasRunning) {
+        // Wake a request that is blocked in recv() so join() is quick.
+        {
+            std::lock_guard<std::mutex> guard(lock_);
+            if (clientSocket_ != kNoSocket) {
+                shutdown(static_cast<SOCKET>(clientSocket_), SD_BOTH);
+            }
+        }
+        if (thread_.joinable()) {
+            thread_.join();
+        }
     }
-    WSACleanup();
+    {
+        std::lock_guard<std::mutex> guard(lock_);
+        clientSocket_ = kNoSocket;
+        commands_.clear();
+        events_.clear();
+    }
     port_ = 0;
+    token_.clear();
+    page_.clear();
+    if (wasRunning || hadSocket) {
+        WSACleanup();
+    }
 }
 
 void LocalBridgeServer::run() {
@@ -244,7 +265,7 @@ void LocalBridgeServer::run() {
         FD_ZERO(&readSet);
         FD_SET(listenSock, &readSet);
         timeval timeout = {};
-        timeout.tv_usec = 200 * 1000;
+        timeout.tv_usec = kSelectTimeoutUs;
         const int ready = select(0, &readSet, nullptr, nullptr, &timeout);
         if (ready <= 0) {
             continue;
@@ -256,14 +277,26 @@ void LocalBridgeServer::run() {
         if (client == INVALID_SOCKET) {
             continue;
         }
+        if (!running_.load()) {
+            closesocket(client);
+            break;
+        }
+        {
+            std::lock_guard<std::mutex> guard(lock_);
+            clientSocket_ = static_cast<uintptr_t>(client);
+        }
         handleClient(static_cast<uintptr_t>(client));
-        closesocket(client);
+        {
+            std::lock_guard<std::mutex> guard(lock_);
+            clientSocket_ = kNoSocket;
+            closesocket(client);
+        }
     }
 }
 
 void LocalBridgeServer::handleClient(uintptr_t clientSocket) {
     const SOCKET client = static_cast<SOCKET>(clientSocket);
-    DWORD timeoutMs = 2000;
+    DWORD timeoutMs = kSocketTimeoutMs;
     setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeoutMs),
                sizeof(timeoutMs));
     setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeoutMs),
@@ -389,6 +422,9 @@ void LocalBridgeServer::enqueueCommand(const nlohmann::json& command) {
         return;
     }
     std::lock_guard<std::mutex> guard(lock_);
+    if (commands_.size() >= kMaxQueuedCommands) {
+        commands_.pop_front();
+    }
     commands_.push_back(command);
 }
 

@@ -154,6 +154,7 @@ private:
 
     // Per-guest local ISO recording (OBS guest source -> own .mkv file)
     std::unique_ptr<GuestRecorder> recorder_;
+    QTimer* isoTimer_ = nullptr;
 
     // Layout preview thumbnails (mixer layouts 1-8 and the auto layout)
     QWidget* layoutBar_ = nullptr;

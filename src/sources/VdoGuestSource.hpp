@@ -170,9 +170,6 @@ public:
     /// @brief Turn monitoring off on every guest source except keepStreamId.
     void clearOtherGuestMonitors(const std::string& keepStreamId);
 
-    /// @brief Check if a guest's OBS source is showing (in the program scene).
-    bool isGuestSourceShowing(const std::string& streamId) const;
-
     /// @brief Check if a guest's OBS source is in a scene (program or preview).
     bool isGuestSourceInScene(const std::string& streamId, obs_source_t* scene) const;
 

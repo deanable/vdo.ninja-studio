@@ -44,12 +44,23 @@ struct GuestRecorder::Recording {
     obs_output_t* output = nullptr;
     bool showingInc = false;
     std::atomic<bool> closing{false};
+    // Stop state. Only the OBS UI thread reads and writes these.
+    bool stopRequested = false;
+    uint64_t stopRequestedNs = 0;
+    bool forceStopSent = false;
+    uint64_t forceStopSentNs = 0;
+    bool slowLogged = false;
 };
 
 namespace {
 
 constexpr uint32_t kMaxIsoWidth = 3840;
 constexpr uint32_t kMaxIsoHeight = 2160;
+// Give OBS time to finish a normal stop before we force it.
+constexpr uint64_t kForceStopAfterNs = 1000ULL * 1000 * 1000;
+// After a forced stop, log once if the output is still active.
+constexpr uint64_t kSlowStopWarnAfterNs = 3000ULL * 1000 * 1000;
+std::atomic<uint32_t> g_outputCounter{0};
 
 QString safeFileName(const std::string& label) {
     QString text = QString::fromStdString(label).trimmed();
@@ -68,7 +79,7 @@ QString safeFileName(const std::string& label) {
 } // namespace
 
 GuestRecorder::~GuestRecorder() {
-    stopAll();
+    shutdown();
 }
 
 std::string GuestRecorder::recordingDirectory() {
@@ -150,7 +161,12 @@ bool GuestRecorder::audioInputCallback(void* param, uint64_t startTs, uint64_t /
     return true;
 }
 
-void GuestRecorder::destroyRecording(Recording* rec) {
+void GuestRecorder::logStopped(const Recording* rec) {
+    blog(LOG_INFO, "[GuestRecorder] ISO recording stopped guest=%s file=%s",
+         rec->label.empty() ? rec->streamId.c_str() : rec->label.c_str(), rec->path.c_str());
+}
+
+void GuestRecorder::finalizeRecording(Recording* rec) {
     if (!rec) {
         return;
     }
@@ -158,20 +174,9 @@ void GuestRecorder::destroyRecording(Recording* rec) {
 
     if (rec->output) {
         if (obs_output_active(rec->output)) {
-            obs_output_stop(rec->output);
-            const uint64_t releaseStart = os_gettime_ns();
-            while (obs_output_active(rec->output) &&
-                   os_gettime_ns() - releaseStart < 5000000000ULL) {
-                os_sleep_ms(10);
-            }
-            if (obs_output_active(rec->output)) {
-                obs_output_force_stop(rec->output);
-                const uint64_t forceStart = os_gettime_ns();
-                while (obs_output_active(rec->output) &&
-                       os_gettime_ns() - forceStart < 5000000000ULL) {
-                    os_sleep_ms(10);
-                }
-            }
+            // The caller should wait for the output to stop first. Force it here
+            // so the release below does not wait on a stuck output.
+            obs_output_force_stop(rec->output);
         }
         obs_output_release(rec->output);
         rec->output = nullptr;
@@ -267,7 +272,7 @@ bool GuestRecorder::start(const std::string& streamId, const std::string& label,
     rec->view = obs_view_create();
     if (!rec->weakSource || !rec->view) {
         error = "Could not create the recording view";
-        destroyRecording(rec);
+        finalizeRecording(rec);
         return false;
     }
 
@@ -278,7 +283,7 @@ bool GuestRecorder::start(const std::string& streamId, const std::string& label,
     rec->video = obs_view_add2(rec->view, &ovi);
     if (!rec->video) {
         error = "Could not add the recording video view";
-        destroyRecording(rec);
+        finalizeRecording(rec);
         return false;
     }
     // Channel 1 is the guest; the view holds a reference and activates it.
@@ -296,7 +301,7 @@ bool GuestRecorder::start(const std::string& streamId, const std::string& label,
     audioInfo.input_callback = &GuestRecorder::audioInputCallback;
     if (audio_output_open(&rec->audio, &audioInfo) != AUDIO_OUTPUT_SUCCESS || !rec->audio) {
         error = "Could not open the recording audio stream";
-        destroyRecording(rec);
+        finalizeRecording(rec);
         return false;
     }
 
@@ -309,12 +314,14 @@ bool GuestRecorder::start(const std::string& streamId, const std::string& label,
     obs_data_set_int(settings, "gop_size", 120);
     obs_data_set_string(settings, "audio_encoder", "aac");
     obs_data_set_int(settings, "audio_bitrate", 160);
-    const std::string outputName = "vdoninja_iso_" + streamId + "_" + stamp.toStdString();
+    const std::string outputName =
+        "vdoninja_iso_" + streamId + "_" + stamp.toStdString() + "_" +
+        std::to_string(g_outputCounter.fetch_add(1));
     rec->output = obs_output_create("ffmpeg_output", outputName.c_str(), settings, nullptr);
     obs_data_release(settings);
     if (!rec->output) {
         error = "The OBS ffmpeg_output type is not available (obs-ffmpeg)";
-        destroyRecording(rec);
+        finalizeRecording(rec);
         return false;
     }
     obs_output_set_media(rec->output, rec->video, rec->audio);
@@ -324,7 +331,7 @@ bool GuestRecorder::start(const std::string& streamId, const std::string& label,
         const char* lastError = obs_output_get_last_error(rec->output);
         error = (lastError && *lastError) ? lastError
                                           : "OBS could not start the recording output";
-        destroyRecording(rec);
+        finalizeRecording(rec);
         std::remove(path.toStdString().c_str());
         return false;
     }
@@ -347,10 +354,12 @@ bool GuestRecorder::stop(const std::string& streamId) {
     Recording* rec = nullptr;
     {
         std::lock_guard<std::mutex> guard(lock_);
-        for (auto it = recordings_.begin(); it != recordings_.end(); ++it) {
-            if ((*it)->streamId == streamId) {
-                rec = *it;
-                recordings_.erase(it);
+        for (Recording* candidate : recordings_) {
+            if (candidate->streamId == streamId && !candidate->stopRequested) {
+                candidate->stopRequested = true;
+                candidate->stopRequestedNs = os_gettime_ns();
+                candidate->closing.store(true);
+                rec = candidate;
                 break;
             }
         }
@@ -358,46 +367,127 @@ bool GuestRecorder::stop(const std::string& streamId) {
     if (!rec) {
         return false;
     }
-    const std::string label = rec->label;
-    const std::string path = rec->path;
-    destroyRecording(rec);
-    blog(LOG_INFO, "[GuestRecorder] ISO recording stopped guest=%s file=%s",
-         label.empty() ? streamId.c_str() : label.c_str(), path.c_str());
+    // obs_output_stop only asks OBS to stop. poll() releases the output and
+    // closes the file after OBS reports that the output is no longer active.
+    if (rec->output && obs_output_active(rec->output)) {
+        obs_output_stop(rec->output);
+    }
     return true;
 }
 
 void GuestRecorder::stopAll() {
-    std::vector<Recording*> all;
+    const uint64_t now = os_gettime_ns();
+    std::vector<Recording*> toStop;
     {
         std::lock_guard<std::mutex> guard(lock_);
-        all.swap(recordings_);
+        for (Recording* rec : recordings_) {
+            if (rec->stopRequested) {
+                continue;
+            }
+            rec->stopRequested = true;
+            rec->stopRequestedNs = now;
+            rec->closing.store(true);
+            toStop.push_back(rec);
+        }
     }
-    for (Recording* rec : all) {
-        destroyRecording(rec);
+    for (Recording* rec : toStop) {
+        if (rec->output && obs_output_active(rec->output)) {
+            obs_output_stop(rec->output);
+        }
+    }
+}
+
+void GuestRecorder::poll() {
+    const uint64_t now = os_gettime_ns();
+    std::vector<Recording*> finished;
+    std::vector<Recording*> toForce;
+    std::vector<Recording*> slow;
+    {
+        std::lock_guard<std::mutex> guard(lock_);
+        for (auto it = recordings_.begin(); it != recordings_.end();) {
+            Recording* rec = *it;
+            if (!rec->stopRequested) {
+                ++it;
+                continue;
+            }
+            if (!rec->output || !obs_output_active(rec->output)) {
+                finished.push_back(rec);
+                it = recordings_.erase(it);
+                continue;
+            }
+            if (!rec->forceStopSent && now - rec->stopRequestedNs >= kForceStopAfterNs) {
+                rec->forceStopSent = true;
+                rec->forceStopSentNs = now;
+                toForce.push_back(rec);
+            } else if (rec->forceStopSent && !rec->slowLogged &&
+                       now - rec->forceStopSentNs >= kSlowStopWarnAfterNs) {
+                rec->slowLogged = true;
+                slow.push_back(rec);
+            }
+            ++it;
+        }
+    }
+    for (Recording* rec : toForce) {
+        if (rec->output && obs_output_active(rec->output)) {
+            obs_output_force_stop(rec->output);
+        }
+    }
+    for (Recording* rec : slow) {
+        blog(LOG_WARNING, "[GuestRecorder] ISO recording stop is slow guest=%s file=%s",
+             rec->label.empty() ? rec->streamId.c_str() : rec->label.c_str(),
+             rec->path.c_str());
+    }
+    for (Recording* rec : finished) {
+        logStopped(rec);
+        finalizeRecording(rec);
+    }
+}
+
+void GuestRecorder::shutdown() {
+    stopAll();
+    const uint64_t deadline = os_gettime_ns() + 3000000000ULL;
+    for (;;) {
+        poll();
+        {
+            std::lock_guard<std::mutex> guard(lock_);
+            if (recordings_.empty()) {
+                return;
+            }
+        }
+        if (os_gettime_ns() >= deadline) {
+            break;
+        }
+        os_sleep_ms(10);
+    }
+    // Last resort on unload: release what is left and accept a short wait.
+    std::vector<Recording*> left;
+    {
+        std::lock_guard<std::mutex> guard(lock_);
+        left.swap(recordings_);
+    }
+    for (Recording* rec : left) {
+        logStopped(rec);
+        finalizeRecording(rec);
     }
 }
 
 bool GuestRecorder::isRecording(const std::string& streamId) const {
     std::lock_guard<std::mutex> guard(lock_);
     for (const Recording* rec : recordings_) {
-        if (rec->streamId == streamId) {
+        if (rec->streamId == streamId && !rec->stopRequested) {
             return true;
         }
     }
     return false;
 }
 
-std::string GuestRecorder::recordingPath(const std::string& streamId) const {
-    std::lock_guard<std::mutex> guard(lock_);
-    for (const Recording* rec : recordings_) {
-        if (rec->streamId == streamId) {
-            return rec->path;
-        }
-    }
-    return {};
-}
-
 int GuestRecorder::activeCount() const {
     std::lock_guard<std::mutex> guard(lock_);
-    return static_cast<int>(recordings_.size());
+    int count = 0;
+    for (const Recording* rec : recordings_) {
+        if (!rec->stopRequested) {
+            ++count;
+        }
+    }
+    return count;
 }

@@ -674,28 +674,13 @@ bool VdoGuestSourceManager::setGuestSourceMonitorOnly(const std::string& streamI
 void VdoGuestSourceManager::clearOtherGuestMonitors(const std::string& keepStreamId) {
     std::lock_guard<std::mutex> lock(mutex);
     for (auto* instance : instances) {
-        if (!instance || !instance->source || instance->videoStreamId == keepStreamId) {
+        if (!instance || !instance->source || instanceMatchesStream(instance, keepStreamId)) {
             continue;
         }
         if (obs_source_get_monitoring_type(instance->source) == OBS_MONITORING_TYPE_MONITOR_ONLY) {
             obs_source_set_monitoring_type(instance->source, OBS_MONITORING_TYPE_NONE);
         }
     }
-}
-
-bool VdoGuestSourceManager::isGuestSourceShowing(const std::string& streamId) const {
-    bool showing = false;
-    std::lock_guard<std::mutex> lock(mutex);
-    for (const auto* instance : instances) {
-        if (!instanceMatchesStream(instance, streamId)) {
-            continue;
-        }
-        if (obs_source_showing(instance->source)) {
-            showing = true;
-            break;
-        }
-    }
-    return showing;
 }
 
 bool VdoGuestSourceManager::isGuestSourceInScene(const std::string& streamId,

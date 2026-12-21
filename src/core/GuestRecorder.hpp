@@ -37,6 +37,8 @@ with this program.  If not, see <https://www.gnu.org/licenses/>.
 ///     local .mkv file (libx264 + aac). No OBS encoders or main mix are used.
 ///
 /// Each guest gets its own file: <OBS recording folder>/iso_<name>_<time>.mkv.
+/// Stop calls do not wait: they ask OBS to stop and return at once. A UI timer
+/// calls poll() to finalize each stopped file when OBS has released the output.
 /// All methods except the audio callback run on the OBS UI thread.
 class GuestRecorder {
 public:
@@ -56,17 +58,22 @@ public:
     bool start(const std::string& streamId, const std::string& label, obs_source_t* source,
                std::string& outPath, std::string& error);
 
-    /// @brief Stop the recording for one guest (finalizes the file).
+    /// @brief Ask OBS to stop one guest's recording. Returns at once.
+    /// poll() finalizes the file after the output has stopped.
     bool stop(const std::string& streamId);
 
-    /// @brief Stop every recording. Call on disconnect, terminate and unload.
+    /// @brief Ask OBS to stop every recording. Returns at once.
     void stopAll();
+
+    /// @brief Finalize recordings that OBS has stopped. Call from a UI timer.
+    void poll();
+
+    /// @brief Stop everything and wait for the files to close. Use on unload.
+    /// Bounded to a few seconds in total; poll() does not need it.
+    void shutdown();
 
     /// @brief True while the guest has an active ISO recording.
     bool isRecording(const std::string& streamId) const;
-
-    /// @brief The output path of an active recording, or empty.
-    std::string recordingPath(const std::string& streamId) const;
 
     /// @brief Number of active recordings.
     int activeCount() const;
@@ -80,7 +87,8 @@ private:
     static bool audioInputCallback(void* param, uint64_t startTs, uint64_t endTs,
                                    uint64_t* outTs, uint32_t mixers,
                                    struct audio_output_data* mixes);
-    void destroyRecording(Recording* rec);
+    void finalizeRecording(Recording* rec);
+    void logStopped(const Recording* rec);
 
     std::vector<Recording*> recordings_;
     mutable std::mutex lock_;

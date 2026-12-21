@@ -113,6 +113,11 @@ signals:
     /// @param raised true = hand up, false = hand down
     void handRaised(const QString& sender, bool raised);
 
+    /// Emitted after the Director page URL is (re)built, for example on a
+    /// Return Feed change. The wrapper page is new, so cached iframe state
+    /// such as tally must be sent again.
+    void directorPageReloaded();
+
 public:
 
     // ===== Outbound commands (VDO.Ninja remote API) =====
@@ -185,12 +190,6 @@ public:
     /// @param target Guest stream ID.
     /// @param message Chat text (shows on the guest screen for a few moments).
     void sendDirectorChatCommand(const std::string& target, const std::string& message);
-
-    /// @brief Send the room-wide tally/visibility state
-    /// @param visibility true = live
-    /// @note Uses the iframe command "sceneState". It is sent only when the
-    ///       loopback iframe bridge is active; the HTTP API has no tally call.
-    void sendSceneStateCommand(bool visibility);
 
     /// @brief Send a tally light state to one guest through the Director iframe.
     /// @param target Guest stream ID

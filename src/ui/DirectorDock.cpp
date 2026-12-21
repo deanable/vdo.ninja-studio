@@ -322,6 +322,13 @@ DirectorDock::DirectorDock(QWidget* parent) : QWidget(parent),
 
     // Per-guest local ISO recording: one .mkv file per guest.
     recorder_ = std::make_unique<GuestRecorder>();
+    // ISO stops return at once; this timer finalizes files that OBS has stopped.
+    isoTimer_ = new QTimer(this);
+    isoTimer_->setInterval(100);
+    connect(isoTimer_, &QTimer::timeout, this, [this]() {
+        if (recorder_) recorder_->poll();
+    });
+    isoTimer_->start();
     auto* isoButton = new QToolButton(guestPage);
     isoButton->setText(QObject::tr("ISO"));
     isoButton->setPopupMode(QToolButton::InstantPopup);
@@ -697,7 +704,8 @@ DirectorDock::DirectorDock(QWidget* parent) : QWidget(parent),
 }
 
 DirectorDock::~DirectorDock() {
-    if (recorder_) recorder_->stopAll();
+    if (isoTimer_) isoTimer_->stop();
+    if (recorder_) recorder_->shutdown();
     clearSpeakerMeters();
 }
 
@@ -1399,7 +1407,6 @@ void DirectorDock::onGuestJoined(const std::string& streamId, const std::string&
     data.bitrate = 0.0f;
     data.packetLoss = 0.0f;
     data.resolution.clear();
-    lastHealth_[streamId] = formatHealth(0, 0);
     addGuestRow(data);
     if (wall_) {
         GuestTileState tile;
@@ -1583,13 +1590,6 @@ void DirectorDock::setRoomStateManager(class RoomStateManager* manager) {
                         nameItem->text() != QString::fromStdString(info.label)) {
                         nameItem->setText(QString::fromStdString(info.label));
                     }
-                    auto* tallyItem = guestTable->item(r, 1);
-                    if (tallyItem) {
-                        const auto tallyIt = guestTally_.find(streamId);
-                        const int tally = tallyIt == guestTally_.end() ? 0 : tallyIt->second;
-                        tallyItem->setText(tally == 2 ? QObject::tr("Red") :
-                                          tally == 1 ? QObject::tr("Green") : QObject::tr("Off"));
-                    }
                     auto* muteBtn = qobject_cast<QPushButton*>(guestTable->cellWidget(r, 2));
                     if (muteBtn) {
                         muteBtn->setText(info.isMuted ? QObject::tr("Unmute") : QObject::tr("Mute"));
@@ -1650,6 +1650,11 @@ void DirectorDock::setVdoBridge(class VdoBridge* bridge) {
                     appendChatLine(raised ? tr("%1 raised a hand").arg(sender)
                                           : tr("%1 lowered a hand").arg(sender));
                 });
+        // A new wrapper page has no tally lights yet: send every guest again.
+        connect(vdoBridge_, &VdoBridge::directorPageReloaded, this, [this]() {
+            guestTally_.clear();
+            refreshTallies();
+        }, Qt::DirectConnection);
     }
 }
 
@@ -1994,6 +1999,8 @@ void DirectorDock::onSpeakerTick() {
         if (!hasGuest || !source) {
             if (it->second) {
                 if (it->second->meter) {
+                    obs_volmeter_remove_callback(it->second->meter, speakerMeterCallback,
+                                                 &it->second->peakDb);
                     obs_volmeter_detach_source(it->second->meter);
                     obs_volmeter_destroy(it->second->meter);
                 }
@@ -2041,20 +2048,24 @@ void DirectorDock::onSpeakerTick() {
                                loudestDb > currentDb + 4.0f;
         if (switchNow) {
             const qint64 now = QDateTime::currentMSecsSinceEpoch();
-            auto toggleHighlight = [this, now](const std::string& id, bool on) {
-                if (id.empty() || !roomStateManager_ || !vdoBridge_) return;
+            // Returns false while the 3 s guard blocks the toggle, so the next
+            // tick can retry instead of losing the highlight.
+            auto toggleHighlight = [this, now](const std::string& id, bool on) -> bool {
+                if (id.empty()) return true;
+                if (!roomStateManager_ || !vdoBridge_) return false;
                 auto guest = roomStateManager_->getGuest(id);
-                if (!guest || guest->isFeatured == on) return;
+                if (!guest || guest->isFeatured == on) return true;
                 // The API action toggles, and polling lags. Do not send the same
                 // toggle twice within 3 seconds.
                 const qint64 last = speakerToggledAt_.count(id) ? speakerToggledAt_[id] : 0;
-                if (now - last < 3000) return;
+                if (now - last < 3000) return false;
                 vdoBridge_->sendSoloVideoCommand(id);
                 speakerToggledAt_[id] = now;
+                return true;
             };
-            toggleHighlight(highlightedSpeaker_, false);
-            toggleHighlight(loudestId, true);
-            highlightedSpeaker_ = loudestId;
+            if (toggleHighlight(highlightedSpeaker_, false)) {
+                highlightedSpeaker_ = toggleHighlight(loudestId, true) ? loudestId : std::string();
+            }
         }
     }
 }

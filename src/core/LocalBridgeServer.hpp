@@ -39,6 +39,7 @@ with this program.  If not, see <https://www.gnu.org/licenses/>.
 /// Only the loopback address is bound, and every request must carry the random
 /// token that is part of the page URL. The server thread never touches Qt or
 /// libobs objects; VdoBridge polls takeEvents() on the UI thread.
+/// stop() cuts the active request so it returns quickly on the UI thread.
 class LocalBridgeServer {
 public:
     LocalBridgeServer() = default;
@@ -75,6 +76,7 @@ private:
     std::thread thread_;
 
     mutable std::mutex lock_;
+    uintptr_t clientSocket_ = ~static_cast<uintptr_t>(0); ///< Active request, guarded by lock_
     std::deque<nlohmann::json> commands_;
     std::vector<nlohmann::json> events_;
 };
