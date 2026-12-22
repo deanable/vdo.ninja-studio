@@ -31,7 +31,7 @@ Debug lines look like:
 
 A trigger line looks like:
 
-    [FeedbackDetector] feedback detected at 1200 Hz ...: Return Feed turned off
+    [FeedbackDetector] TRIGGER: feedback at 1200 Hz, peak=-30.1 dB, rise=8.2 dB -> Return Feed turned off
 
 ## Test steps
 

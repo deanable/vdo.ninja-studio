@@ -55,8 +55,8 @@ void DirectorDock::onFeedbackTick() {
 
 void DirectorDock::onFeedbackDetected(uint32_t hz, float peakDb, float riseDb) {
     blog(LOG_WARNING,
-         "[FeedbackDetector] feedback detected at %u Hz (peak %.1f dBFS, rise %.1f dB): "
-         "Return Feed turned off",
+         "[FeedbackDetector] TRIGGER: feedback at %u Hz, peak=%.1f dB, rise=%.1f dB "
+         "-> Return Feed turned off",
          hz, peakDb, riseDb);
     // A trigger also cancels a held talkback so the release does not restore it.
     talkbackActive_ = false;
