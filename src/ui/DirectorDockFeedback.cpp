@@ -29,7 +29,7 @@ void DirectorDock::updateFeedbackDetector() {
     if (!feedbackDetector_) return;
     const bool feedOn = talkbackActive_ ||
                         (returnFeedCheck_ && returnFeedCheck_->isChecked());
-    const bool guardOn = QSettings("VDO.Ninja", "Studio").value("feedbackGuardEnabled", true).toBool();
+    const bool guardOn = QSettings("VDO.Ninja", "Studio").value(kSettingFeedbackGuardEnabled, true).toBool();
     const bool shouldWatch = guardOn && feedOn && vdoBridge_ && vdoBridge_->isDirectorActive();
     if (!shouldWatch) {
         if (feedbackTimer_) feedbackTimer_->stop();

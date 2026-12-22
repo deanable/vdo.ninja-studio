@@ -25,6 +25,10 @@ with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <cstdint>
 #include <vector>
 
+/// Registry value names (HKCU\Software\VDO.Ninja\Studio) for the test switches.
+inline constexpr const char* kSettingFeedbackGuardEnabled = "feedbackGuardEnabled";
+inline constexpr const char* kSettingFeedbackGuardDebug = "feedbackGuardDebug";
+
 /// @brief Detects a growing narrow-band tone in the OBS program audio mix.
 ///
 /// Used while Return Feed is on. The detector taps the OBS program mix

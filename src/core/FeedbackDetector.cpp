@@ -86,7 +86,7 @@ bool FeedbackDetector::start() {
         sampleRate_ = 48000;
     }
 
-    debugLog_ = QSettings("VDO.Ninja", "Studio").value("feedbackGuardDebug", false).toBool();
+    debugLog_ = QSettings("VDO.Ninja", "Studio").value(kSettingFeedbackGuardDebug, false).toBool();
     std::fill(ring_.begin(), ring_.end(), 0.0f);
     writeIndex_.store(0, std::memory_order_relaxed);
     readIndex_ = 0;
