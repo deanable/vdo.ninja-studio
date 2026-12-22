@@ -15,7 +15,7 @@ The plugin adds:
 - **Room Output Feed**. It shows the same room mix. It has its own room,
   password, codec and bitrate settings.
 
-Current version: **1.0.32** (see `vdoninja-studio-installer.iss`,
+Current version: **1.0.33** (see `vdoninja-studio-installer.iss`,
 `data/vdoninja-studio.json`, `buildspec.json`).
 
 ### Auto-add guests to output

@@ -41,6 +41,7 @@ constexpr int kMinFrames = 6;                ///< Stable frames needed before tr
 constexpr float kMinTonality = 6.0f;         ///< Peak magnitude vs local background (linear ratio)
 constexpr float kFreqTolerancePct = 4.0f;    ///< Allowed tone drift between frames (%)
 constexpr float kMinFreqToleranceHz = 50.0f; ///< Minimum allowed tone drift (Hz)
+constexpr int kFeedbackCoolDownFrames = 50;  ///< Ignore new triggers for this many frames after a detection (~500 ms at 100 ms timer)
 
 constexpr uint64_t kRingMask = kRingSize - 1;
 static_assert((kRingSize & kRingMask) == 0, "ring buffer size must be a power of two");
@@ -176,35 +177,7 @@ void FeedbackDetector::fft() {
     }
 }
 
-bool FeedbackDetector::analyzeFrame(uint32_t& outHz, float& outPeakDb, float& outRiseDb) {
-    for (size_t i = 0; i < kFrameSize; ++i) {
-        fft_[i] = {frame_[i] * window_[i], 0.0f};
-    }
-    fft();
-
-    const size_t bins = kFrameSize / 2;
-    const size_t minBin =
-        std::max<size_t>(1, static_cast<size_t>(kMinHz * kFrameSize / sampleRate_));
-    const size_t maxBin = std::min<size_t>(
-        bins - 1, static_cast<size_t>(kMaxHz * kFrameSize / sampleRate_));
-
-    size_t peakBin = minBin;
-    float peakMag = 0.0f;
-    for (size_t k = minBin; k <= maxBin; ++k) {
-        const float mag = std::abs(fft_[k]);
-        magnitude_[k] = mag;
-        if (mag > peakMag) {
-            peakMag = mag;
-            peakBin = k;
-        }
-    }
-    if (peakMag <= 0.0f) {
-        candidateFrames_ = 0;
-        return false;
-    }
-
-    // A tone is narrow-band when its peak is much larger than the nearby
-    // average magnitude.
+float FeedbackDetector::calculateTonality(size_t peakBin, size_t minBin, size_t maxBin, float peakMag) {
     const size_t bgStart = peakBin > kBackgroundBins ? peakBin - kBackgroundBins : minBin;
     const size_t bgEnd = std::min(maxBin, peakBin + kBackgroundBins);
     float backgroundSum = 0.0f;
@@ -219,14 +192,11 @@ bool FeedbackDetector::analyzeFrame(uint32_t& outHz, float& outPeakDb, float& ou
     const float background = backgroundCount > 0
                                  ? backgroundSum / static_cast<float>(backgroundCount)
                                  : 0.0f;
-    const float tonality = peakMag / (background + 1e-9f);
+    return peakMag / (background + 1e-9f);
+}
 
-    // Hann window: a single tone of amplitude A gives |X[k]| = A * N / 4.
-    const float amplitude = 4.0f * peakMag / static_cast<float>(kFrameSize);
-    const float peakDb = 20.0f * std::log10(std::max(amplitude, 1e-7f));
-    const float peakHz = static_cast<float>(peakBin) * static_cast<float>(sampleRate_) /
-                         static_cast<float>(kFrameSize);
-
+bool FeedbackDetector::evaluateCandidateTone(float peakHz, float peakDb, float tonality,
+                                            uint32_t& outHz, float& outPeakDb, float& outRiseDb) {
     const bool isTone = peakDb >= kMinStartDb && tonality >= kMinTonality;
     if (!isTone) {
         candidateFrames_ = 0;
@@ -254,7 +224,52 @@ bool FeedbackDetector::analyzeFrame(uint32_t& outHz, float& outPeakDb, float& ou
         outPeakDb = peakDb;
         outRiseDb = riseDb;
         candidateFrames_ = 0;
+        coolDownFrames_ = kFeedbackCoolDownFrames;
         return true;
     }
     return false;
+}
+
+bool FeedbackDetector::analyzeFrame(uint32_t& outHz, float& outPeakDb, float& outRiseDb) {
+    if (coolDownFrames_ > 0) {
+        --coolDownFrames_;
+        candidateFrames_ = 0;
+        return false;
+    }
+
+    for (size_t i = 0; i < kFrameSize; ++i) {
+        fft_[i] = {frame_[i] * window_[i], 0.0f};
+    }
+    fft();
+
+    const size_t bins = kFrameSize / 2;
+    const size_t minBin =
+        std::max<size_t>(1, static_cast<size_t>(kMinHz * kFrameSize / sampleRate_));
+    const size_t maxBin = std::min<size_t>(
+        bins - 1, static_cast<size_t>(kMaxHz * kFrameSize / sampleRate_));
+
+    size_t peakBin = minBin;
+    float peakMag = 0.0f;
+    for (size_t k = minBin; k <= maxBin; ++k) {
+        const float mag = std::abs(fft_[k]);
+        magnitude_[k] = mag;
+        if (mag > peakMag) {
+            peakMag = mag;
+            peakBin = k;
+        }
+    }
+    if (peakMag <= 0.0f) {
+        candidateFrames_ = 0;
+        return false;
+    }
+
+    const float tonality = calculateTonality(peakBin, minBin, maxBin, peakMag);
+
+    // Hann window: a single tone of amplitude A gives |X[k]| = A * N / 4.
+    const float amplitude = 4.0f * peakMag / static_cast<float>(kFrameSize);
+    const float peakDb = 20.0f * std::log10(std::max(amplitude, 1e-7f));
+    const float peakHz = static_cast<float>(peakBin) * static_cast<float>(sampleRate_) /
+                         static_cast<float>(kFrameSize);
+
+    return evaluateCandidateTone(peakHz, peakDb, tonality, outHz, outPeakDb, outRiseDb);
 }

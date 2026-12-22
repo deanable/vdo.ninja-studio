@@ -130,6 +130,9 @@ private:
     std::unordered_map<std::string, qint64> leftAtMs_;
     std::string lastRemovedId_;
     std::string lastRemovedLabel_;
+    std::string lastKickedId_;
+    std::string lastKickedLabel_;
+    QTimer* kickUndoTimer_ = nullptr;
     // Hide Director page and chat send
     QCheckBox* hidePageCheck_ = nullptr;
     QLineEdit* chatEdit_ = nullptr;
@@ -201,6 +204,9 @@ private:
     void onOpenSettings();
     void loadSettings();
     void saveSettings();
+
+    void setupLoginPanel(QVBoxLayout* mainLayout);
+    void setupGuestPage(QStackedWidget* bottomStack);
     void setupRoomManagement();
     void refreshRoomTable();
     void copyInviteLink(const QString& name, const QString& pushId);
@@ -212,6 +218,7 @@ private:
     void saveShow(const QString& group, QComboBox* combo);
     void loadShow(const QString& group, QComboBox* combo, bool full);
     void onUndoRemove();
+    void onUndoKick();
     void sendChatText(const QString& text, bool fromQuickButton);
     void appendChatLine(const QString& line);
     void onOpenGuestAudio();

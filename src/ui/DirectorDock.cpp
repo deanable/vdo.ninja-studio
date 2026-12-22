@@ -16,41 +16,41 @@ You should have received a copy of the GNU General Public License along
 with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 
-#include "ui/DirectorDock.hpp"
+#include "core/FeedbackDetector.hpp"
+#include "core/GuestRecorder.hpp"
 #include "core/RoomStateManager.hpp"
-#include <QtWidgets/QLineEdit>
-#include <QtWidgets/QApplication>
-#include <QtWidgets/QInputDialog>
-#include <QtWidgets/QComboBox>
-#include <QtWidgets/QLabel>
-#include <QtWidgets/QCheckBox>
-#include <QtWidgets/QFrame>
 #include "core/VdoBridge.hpp"
 #include "core/VdoUrlBuilder.hpp"
-#include "core/GuestRecorder.hpp"
-#include "core/FeedbackDetector.hpp"
+#include "sources/VdoOutputSource.hpp"
+#include "ui/DirectorDock.hpp"
 #include "ui/DirectorPreview.hpp"
 #include "ui/GuestWall.hpp"
-#include "sources/VdoOutputSource.hpp"
-#include <QtGui/QClipboard>
+
+#include <QtCore/QDateTime>
+#include <QtCore/QEasingCurve>
+#include <QtCore/QPropertyAnimation>
+#include <QtCore/QVariant>
+
 #include <QtGui/QAction>
+#include <QtGui/QClipboard>
 #include <QtGui/QCursor>
 #include <QtGui/QIcon>
 #include <QtGui/QPainter>
 #include <QtGui/QPixmap>
+#include <QtGui/QShortcut>
+
+#include <QtWidgets/QApplication>
 #include <QtWidgets/QButtonGroup>
+#include <QtWidgets/QDialog>
+#include <QtWidgets/QInputDialog>
+#include <QtWidgets/QLineEdit>
 #include <QtWidgets/QMenu>
 #include <QtWidgets/QMessageBox>
-#include <QtWidgets/QScrollArea>
-#include <QtWidgets/QToolTip>
-#include <QtCore/QPropertyAnimation>
-#include <QtCore/QEasingCurve>
-#include <QtGui/QShortcut>
-#include <QtCore/QDateTime>
-#include <QtCore/QVariant>
-#include <QtWidgets/QDialog>
 #include <QtWidgets/QPlainTextEdit>
+#include <QtWidgets/QScrollArea>
 #include <QtWidgets/QSlider>
+#include <QtWidgets/QToolTip>
+
 #include <obs-audio-controls.h>
 #include <algorithm>
 #include <cmath>
@@ -124,9 +124,8 @@ DirectorDock::DirectorDock(QWidget* parent) : QWidget(parent),
     bitrateApplyButton(nullptr),
     sceneSelectorSpin(nullptr),
     guestTable(nullptr),
-        autoAddToOutputCheck_(nullptr),
+    autoAddToOutputCheck_(nullptr),
     returnFeedCheck_(nullptr),
-
     roomStateManager_(nullptr),
     vdoBridge_(nullptr)
 {
@@ -134,60 +133,7 @@ DirectorDock::DirectorDock(QWidget* parent) : QWidget(parent),
     auto* mainLayout = new QVBoxLayout(this);
 
     // --- Login Panel (shown when not connected) ---
-    loginPanel = new QWidget(this);
-    auto* loginLayout = new QVBoxLayout(loginPanel);
-    loginLayout->addStretch();
-
-    auto* titleLabel = new QLabel(QObject::tr("VDO.Ninja Director"), loginPanel);
-    titleLabel->setAlignment(Qt::AlignCenter);
-    QFont titleFont = titleLabel->font();
-    titleFont.setPointSize(16);
-    titleFont.setBold(true);
-    titleLabel->setFont(titleFont);
-    loginLayout->addWidget(titleLabel);
-
-    auto* subtitleLabel = new QLabel(QObject::tr("Connect to a vdo.ninja instance to start directing"), loginPanel);
-    subtitleLabel->setAlignment(Qt::AlignCenter);
-    loginLayout->addWidget(subtitleLabel);
-
-    loginLayout->addSpacing(20);
-
-    // Server selector
-    auto* serverLayout = new QHBoxLayout();
-    auto* serverLabel = new QLabel(QObject::tr("Server:"), loginPanel);
-    serverLayout->addWidget(serverLabel);
-
-    serverComboBox = new QComboBox(loginPanel);
-    serverComboBox->addItem(QObject::tr("vdo.ninja (default)"), "https://vdo.ninja");
-    serverComboBox->addItem(QObject::tr("Self-hosted..."), "custom");
-    serverLayout->addWidget(serverComboBox);
-    loginLayout->addLayout(serverLayout);
-
-    // Custom URL input (hidden by default)
-    customUrlEdit = new QLineEdit(loginPanel);
-    customUrlEdit->setPlaceholderText(QObject::tr("https://your-server.com"));
-    customUrlEdit->setVisible(false);
-    loginLayout->addWidget(customUrlEdit);
-
-    connect(serverComboBox, &QComboBox::currentIndexChanged, [this](int index) {
-        QString data = serverComboBox->itemData(index).toString();
-        customUrlEdit->setVisible(data == "custom");
-    });
-
-    loginLayout->addSpacing(20);
-
-    // Connect button
-    connectButton = new QPushButton(QObject::tr("Connect to vdo.ninja"), loginPanel);
-    connectButton->setMinimumHeight(40);
-    QFont btnFont = connectButton->font();
-    btnFont.setPointSize(12);
-    btnFont.setBold(true);
-    connectButton->setFont(btnFont);
-    connect(connectButton, &QPushButton::clicked, this, &DirectorDock::onConnect);
-    loginLayout->addWidget(connectButton);
-
-    loginLayout->addStretch();
-    mainLayout->addWidget(loginPanel);
+    setupLoginPanel(mainLayout);
 
     // --- Full UI (shown when connected) ---
     fullUIContainer = new QWidget(this);
@@ -209,8 +155,31 @@ DirectorDock::DirectorDock(QWidget* parent) : QWidget(parent),
     // Bottom view switcher: Guests vs Room Management
     bottomStack = new QStackedWidget(fullUIContainer);
 
-    // Guest List page: a wall of live guest tiles (or the whole Director page)
-    // above the details table.
+    setupGuestPage(bottomStack);
+
+
+    // Room Management page
+    setupRoomManagement();
+    bottomStack->addWidget(roomManagementPanel);
+
+    fullUILayout->addWidget(bottomStack);
+
+    fullUIContainer->setVisible(false);
+    mainLayout->addWidget(fullUIContainer);
+
+    setLayout(mainLayout);
+
+    // Guest state is polled by VdoBridge (getDetails every 2.5 s) and pushed
+    // into RoomStateManager, so the dock needs no timer of its own.
+
+    // Load persisted settings from registry
+    loadSettings();
+
+    // Start with login panel visible
+    setRoomStarted(false);
+}
+
+void DirectorDock::setupGuestPage(QStackedWidget* bottomStack) {
     setupGuestTable();
     auto* guestPage = new QWidget(bottomStack);
     auto* guestPageLayout = new QVBoxLayout(guestPage);
@@ -462,7 +431,13 @@ DirectorDock::DirectorDock(QWidget* parent) : QWidget(parent),
     connect(remSel, &QPushButton::clicked, this, &DirectorDock::onRemoveSelected);
     connect(muteSel, &QPushButton::clicked, this, &DirectorDock::onMuteSelected);
     connect(muteAll, &QPushButton::toggled, this, &DirectorDock::onMuteAll);
-    connect(undoButton_, &QPushButton::clicked, this, &DirectorDock::onUndoRemove);
+    connect(undoButton_, &QPushButton::clicked, this, [this]() {
+        if (!lastKickedId_.empty()) {
+            onUndoKick();
+        } else {
+            onUndoRemove();
+        }
+    });
     connect(talkbackButton_, &QPushButton::pressed, this, [this]() {
         if (!vdoBridge_ || !vdoBridge_->isDirectorActive()) return;
         talkbackActive_ = true;
@@ -486,11 +461,24 @@ DirectorDock::DirectorDock(QWidget* parent) : QWidget(parent),
     connect(scAdd, &QShortcut::activated, this, &DirectorDock::onAddSelected);
     connect(scRem, &QShortcut::activated, this, &DirectorDock::onRemoveSelected);
     connect(scMute, &QShortcut::activated, this, &DirectorDock::onMuteSelected);
-    connect(scUndo, &QShortcut::activated, this, [this]() { if (undoButton_ && undoButton_->isEnabled()) onUndoRemove(); });
+    connect(scUndo, &QShortcut::activated, this, [this]() {
+        if (!undoButton_ || !undoButton_->isEnabled()) return;
+        if (!lastKickedId_.empty()) {
+            onUndoKick();
+        } else {
+            onUndoRemove();
+        }
+    });
     undoTimer_ = new QTimer(this);
     undoTimer_->setSingleShot(true);
     connect(undoTimer_, &QTimer::timeout, this, [this]() {
         lastRemovedId_.clear();
+        if (undoButton_) undoButton_->setEnabled(false);
+    });
+    kickUndoTimer_ = new QTimer(this);
+    kickUndoTimer_->setSingleShot(true);
+    connect(kickUndoTimer_, &QTimer::timeout, this, [this]() {
+        lastKickedId_.clear();
         if (undoButton_) undoButton_->setEnabled(false);
     });
     refreshShowCombos();
@@ -544,6 +532,7 @@ DirectorDock::DirectorDock(QWidget* parent) : QWidget(parent),
         setGuestOnAir(id, inOutput);
         if (!inOutput) {  // Offer undo for 10 seconds.
             lastRemovedId_ = id;
+            lastKickedId_.clear();
             if (roomStateManager_) { auto g = roomStateManager_->getGuest(id); lastRemovedLabel_ = g ? g->label : id; }
             if (undoButton_) undoButton_->setEnabled(true);
             if (undoTimer_) undoTimer_->start(10000);
@@ -551,12 +540,22 @@ DirectorDock::DirectorDock(QWidget* parent) : QWidget(parent),
         }
     });
     connect(wall_, &GuestWall::kickRequested, this, [this](const std::string& id) {
-        // Take the guest out of the output first, then kick. Kick has no undo.
+        // Take the guest out of the output first, then kick.
+        // Set up undo-for-kick: re-add the guest to output for 10 seconds.
         if (vdoBridge_ && sceneSelectorSpin && onAirIds_.count(id)) {
             vdoBridge_->sendSceneMembershipCommand(id, sceneSelectorSpin->value(), false);
         }
         setGuestOnAir(id, false);
         if (vdoBridge_) vdoBridge_->sendHangupCommand(id);
+        // Capture undo state for 10 seconds.
+        lastKickedId_ = id;
+        lastRemovedId_.clear();
+        if (roomStateManager_) { auto g = roomStateManager_->getGuest(id); lastKickedLabel_ = g ? g->label : id; }
+        if (kickUndoTimer_) {
+            kickUndoTimer_->start(10000);
+            if (undoButton_) undoButton_->setEnabled(true);
+        }
+        showBanner(QObject::tr("Kicked %1").arg(QString::fromStdString(lastKickedLabel_)));
     });
     connect(wall_, &GuestWall::slotChangeRequested, this, [this](const std::string& id, int slot) {
         if (vdoBridge_) vdoBridge_->sendSetSlotCommand(id, slot);
@@ -690,26 +689,64 @@ DirectorDock::DirectorDock(QWidget* parent) : QWidget(parent),
 
     bottomStack->addWidget(guestPage);
     guestPageWidget_ = guestPage;
+}
 
-    // Room Management page
-    setupRoomManagement();
-    bottomStack->addWidget(roomManagementPanel);
+void DirectorDock::setupLoginPanel(QVBoxLayout* mainLayout) {
+    // --- Login Panel (shown when not connected) ---
+    loginPanel = new QWidget(this);
+    auto* loginLayout = new QVBoxLayout(loginPanel);
+    loginLayout->addStretch();
 
-    fullUILayout->addWidget(bottomStack);
+    auto* titleLabel = new QLabel(QObject::tr("VDO.Ninja Director"), loginPanel);
+    titleLabel->setAlignment(Qt::AlignCenter);
+    QFont titleFont = titleLabel->font();
+    titleFont.setPointSize(16);
+    titleFont.setBold(true);
+    titleLabel->setFont(titleFont);
+    loginLayout->addWidget(titleLabel);
 
-    fullUIContainer->setVisible(false);
-    mainLayout->addWidget(fullUIContainer);
+    auto* subtitleLabel = new QLabel(QObject::tr("Connect to a vdo.ninja instance to start directing"), loginPanel);
+    subtitleLabel->setAlignment(Qt::AlignCenter);
+    loginLayout->addWidget(subtitleLabel);
 
-    setLayout(mainLayout);
+    loginLayout->addSpacing(20);
 
-    // Guest state is polled by VdoBridge (getDetails every 2.5 s) and pushed
-    // into RoomStateManager, so the dock needs no timer of its own.
+    // Server selector
+    auto* serverLayout = new QHBoxLayout();
+    auto* serverLabel = new QLabel(QObject::tr("Server:"), loginPanel);
+    serverLayout->addWidget(serverLabel);
 
-    // Load persisted settings from registry
-    loadSettings();
+    serverComboBox = new QComboBox(loginPanel);
+    serverComboBox->addItem(QObject::tr("vdo.ninja (default)"), "https://vdo.ninja");
+    serverComboBox->addItem(QObject::tr("Self-hosted..."), "custom");
+    serverLayout->addWidget(serverComboBox);
+    loginLayout->addLayout(serverLayout);
 
-    // Start with login panel visible
-    setRoomStarted(false);
+    // Custom URL input (hidden by default)
+    customUrlEdit = new QLineEdit(loginPanel);
+    customUrlEdit->setPlaceholderText(QObject::tr("https://your-server.com"));
+    customUrlEdit->setVisible(false);
+    loginLayout->addWidget(customUrlEdit);
+
+    connect(serverComboBox, &QComboBox::currentIndexChanged, [this](int index) {
+        QString data = serverComboBox->itemData(index).toString();
+        customUrlEdit->setVisible(data == "custom");
+    });
+
+    loginLayout->addSpacing(20);
+
+    // Connect button
+    connectButton = new QPushButton(QObject::tr("Connect to vdo.ninja"), loginPanel);
+    connectButton->setMinimumHeight(40);
+    QFont btnFont = connectButton->font();
+    btnFont.setPointSize(12);
+    btnFont.setBold(true);
+    connectButton->setFont(btnFont);
+    connect(connectButton, &QPushButton::clicked, this, &DirectorDock::onConnect);
+    loginLayout->addWidget(connectButton);
+
+    loginLayout->addStretch();
+    mainLayout->addWidget(loginPanel);
 }
 
 DirectorDock::~DirectorDock() {
@@ -1838,6 +1875,24 @@ void DirectorDock::onUndoRemove() {
     showBanner(QObject::tr("Put %1 back in the output").arg(QString::fromStdString(lastRemovedLabel_)));
     lastRemovedId_.clear();
     if (undoTimer_) undoTimer_->stop();
+    if (undoButton_) undoButton_->setEnabled(false);
+}
+
+void DirectorDock::onUndoKick() {
+    if (lastKickedId_.empty() || !vdoBridge_ || !sceneSelectorSpin) return;
+    // Only works while the guest is still in the room.
+    if (roomStateManager_ && !roomStateManager_->hasGuest(lastKickedId_)) {
+        showBanner(QObject::tr("Cannot undo kick: %1 is gone").arg(QString::fromStdString(lastKickedLabel_)));
+        lastKickedId_.clear();
+        if (undoButton_) undoButton_->setEnabled(false);
+        return;
+    }
+    vdoBridge_->sendSceneMembershipCommand(lastKickedId_, sceneSelectorSpin->value(), true);
+    if (wall_) wall_->setOnAir(lastKickedId_, true);
+    setGuestOnAir(lastKickedId_, true);
+    showBanner(QObject::tr("Put %1 back in the output").arg(QString::fromStdString(lastKickedLabel_)));
+    lastKickedId_.clear();
+    if (kickUndoTimer_) kickUndoTimer_->stop();
     if (undoButton_) undoButton_->setEnabled(false);
 }
 

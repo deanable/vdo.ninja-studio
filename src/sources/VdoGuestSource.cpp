@@ -628,12 +628,22 @@ VdoGuestSourceManager::GuestSourceAudioState VdoGuestSourceManager::getGuestSour
 }
 
 bool VdoGuestSourceManager::setGuestSourceVolumePercent(const std::string& streamId,
-                                                        int volumePercent) {
-    const float clamped = std::max(0, std::min(volumePercent, 100)) / 100.0f;
+                                                                int volumePercent) {
+    // Guard: clamp to OBS source volume limits (0..100 %).
+    const int clampedPercent = std::max(0, std::min(volumePercent, 100));
+    if (clampedPercent != volumePercent) {
+        // Log out-of-range volume changes for debugging.
+        fprintf(stderr, "[VdoGuestSourceManager] volume %d out of range, clamped to %d\n",
+                volumePercent, clampedPercent);
+    }
+    const float clamped = clampedPercent / 100.0f;
     bool matched = false;
     std::lock_guard<std::mutex> lock(mutex);
     for (auto* instance : instances) {
         if (!instanceMatchesStream(instance, streamId)) {
+            continue;
+        }
+        if (!instance->source) {
             continue;
         }
         obs_source_set_volume(instance->source, clamped);

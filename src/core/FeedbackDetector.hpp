@@ -65,6 +65,9 @@ private:
     void writeAudio(const float* mono, uint32_t frames);
     bool analyzeFrame(uint32_t& outHz, float& outPeakDb, float& outRiseDb);
     void fft();
+    float calculateTonality(size_t peakBin, size_t minBin, size_t maxBin, float peakMag);
+    bool evaluateCandidateTone(float peakHz, float peakDb, float tonality,
+                               uint32_t& outHz, float& outPeakDb, float& outRiseDb);
 
     bool running_ = false;
     uint32_t sampleRate_ = 48000;
@@ -87,4 +90,7 @@ private:
     float candidateHz_ = 0.0f;
     float candidateStartDb_ = 0.0f;
     float candidatePeakDb_ = 0.0f;
+
+    // Cooldown after a feedback trigger, to avoid false positives from sustained tones.
+    int coolDownFrames_ = 0;
 };
