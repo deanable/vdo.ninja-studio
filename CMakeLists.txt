@@ -58,6 +58,8 @@ add_library(vdoninja-studio MODULE
     src/core/GuestRecorder.cpp
     src/core/FeedbackDetector.cpp
     src/ui/DirectorDock.cpp
+    src/ui/DirectorDockShows.cpp
+    src/ui/DirectorDockFeedback.cpp
     src/ui/DirectorPreview.cpp
     src/ui/GuestWall.cpp
     src/sources/VdoGuestSource.cpp

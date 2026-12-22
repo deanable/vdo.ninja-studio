@@ -20,6 +20,8 @@ with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include <obs-module.h>
 
+#include <QSettings>
+
 #include <algorithm>
 #include <cmath>
 
@@ -84,6 +86,7 @@ bool FeedbackDetector::start() {
         sampleRate_ = 48000;
     }
 
+    debugLog_ = QSettings("VDO.Ninja", "Studio").value("feedbackGuardDebug", false).toBool();
     std::fill(ring_.begin(), ring_.end(), 0.0f);
     writeIndex_.store(0, std::memory_order_relaxed);
     readIndex_ = 0;
@@ -219,6 +222,10 @@ bool FeedbackDetector::evaluateCandidateTone(float peakHz, float peakDb, float t
     const bool growing = riseDb >= kMinRiseDb;
     const bool loudNow = peakDb >= kTriggerDb;
     const bool stillHigh = peakDb >= candidatePeakDb_ - 3.0f;
+    if (debugLog_ && candidateFrames_ % 5 == 0) {
+        blog(LOG_INFO, "[FeedbackDetector] candidate %.0f Hz frames=%d peak=%.1f dB rise=%.1f dB tonality=%.1f",
+             candidateHz_, candidateFrames_, peakDb, riseDb, tonality);
+    }
     if (candidateFrames_ >= kMinFrames && growing && loudNow && stillHigh) {
         outHz = static_cast<uint32_t>(candidateHz_ + 0.5f);
         outPeakDb = peakDb;

@@ -803,9 +803,17 @@ Methods:
 
 ---
 
-## `src/ui/DirectorDock.hpp` / `.cpp` (151 + 906 lines)
+## `src/ui/DirectorDock.hpp` / `.cpp` (273 + 2142 lines)
 
 A `QWidget` shown in the OBS dock. All UI text uses `QObject::tr(...)`.
+
+The dock code is split across three `.cpp` files. The class is still declared in `DirectorDock.hpp`:
+
+- `DirectorDock.cpp`: constructor, login panel, room bar, guest table, room management, and most slots.
+- `DirectorDockShows.cpp`: rundown and preset save and load (`saveShow`, `loadShow`, `refreshShowCombos`, `onSaveRundown` and the other show and preset slots).
+- `DirectorDockFeedback.cpp`: Return Feed feedback guard (`updateFeedbackDetector`, `onFeedbackTick`, `onFeedbackDetected`) and `collectPreflightIssues`.
+
+`formatHealth` is an `inline` function in `DirectorDock.hpp`, so all three files can use it.
 
 ### Widgets
 

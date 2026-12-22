@@ -93,4 +93,7 @@ private:
 
     // Cooldown after a feedback trigger, to avoid false positives from sustained tones.
     int coolDownFrames_ = 0;
+
+    // Log candidate tones while tuning (set from the registry in start()).
+    bool debugLog_ = false;
 };

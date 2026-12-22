@@ -15,7 +15,7 @@ The plugin adds:
 - **Room Output Feed**. It shows the same room mix. It has its own room,
   password, codec and bitrate settings.
 
-Current version: **1.0.33** (see `vdoninja-studio-installer.iss`,
+Current version: **1.0.34** (see `vdoninja-studio-installer.iss`,
 `data/vdoninja-studio.json`, `buildspec.json`).
 
 ### Auto-add guests to output
@@ -302,7 +302,9 @@ src/
     VdoGuestSource.hpp/.cpp    Guest source manager, per-guest source types
     VdoOutputSource.hpp/.cpp   Room Output Feed and All Guests Feed types
   ui/
-    DirectorDock.hpp/.cpp      Qt6 dock widget
+    DirectorDock.hpp/.cpp      Qt6 dock widget (login, room bar, guest table)
+    DirectorDockShows.cpp      Show and preset save/load (rundown and preset combos)
+    DirectorDockFeedback.cpp   Return Feed feedback guard and preflight checks
 cmake/                         OBS plugin template build helpers
 docs/                          Documentation (see below)
 .planning/                     Work notes and phase plans

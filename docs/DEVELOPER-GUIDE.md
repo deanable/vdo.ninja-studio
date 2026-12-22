@@ -15,6 +15,8 @@ This guide explains the plugin's approach, data flow, and how to extend it safel
 | Video/audio per guest | OBS source type, private browsers | `src/sources/VdoGuestSource.*` |
 | Room output | "Room Output Feed", "All Guests Feed" | `src/sources/VdoOutputSource.*` |
 | UI | Dock widget: login, room bar, guest table | `src/ui/DirectorDock.*` |
+| UI (shows) | Rundown and preset save and load | `src/ui/DirectorDockShows.cpp` |
+| UI (feedback) | Return Feed feedback guard and preflight | `src/ui/DirectorDockFeedback.cpp` |
 | Feedback guard | Return Feed acoustic feedback detection | `src/core/FeedbackDetector.*` |
 | ISO recording per guest | Local .mkv files via ffmpeg pipeline | `src/core/GuestRecorder.*` |
 | Loopback bridge | Iframe wrapper for incoming chat/tally | `src/core/LocalBridgeServer.*` |

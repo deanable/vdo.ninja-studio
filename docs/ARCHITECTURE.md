@@ -41,6 +41,8 @@ The plugin has four layers:
 | Video and audio | `src/sources/VdoGuestSource.*` | One OBS source type per guest. Each instance owns hidden browser sources for video and audio. |
 | Room mix | `src/sources/VdoOutputSource.*` | "Room Output Feed" and "All Guests Feed". Each owns one hidden browser source on a room scene link. |
 | UI | `src/ui/DirectorDock.*` | The dock: login panel, room bar, guest table, room management panel. |
+| UI (shows) | `src/ui/DirectorDockShows.cpp` | Rundown and preset save and load. |
+| UI (feedback) | `src/ui/DirectorDockFeedback.cpp` | Return Feed feedback guard and the preflight checks. |
 
 ## 2. Plugin start and stop
 
