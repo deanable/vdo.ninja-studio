@@ -54,8 +54,8 @@ class FeedbackDetector;
 /// Health from bitrate and packet loss. The API gives no signal value.
 inline QString formatHealth(int kbps, float lossPct) {
     if (kbps <= 0 && lossPct <= 0.0f) return QStringLiteral("—");
-    if (lossPct >= 5.0f || kbps < 300) return QStringLiteral("Poor");
     if (lossPct >= 1.0f || kbps < 800) return QStringLiteral("Fair");
+    if (lossPct >= 5.0f || kbps < 300) return QStringLiteral("Poor");
     return QStringLiteral("Good");
 }
 
