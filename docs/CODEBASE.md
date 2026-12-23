@@ -69,10 +69,13 @@ Returns `false` when `obs-browser` is not loaded. Otherwise:
 
 1. Removes the scene event callback.
 2. `vdo_guest_source_manager.clearState()`.
-3. `g_vdo_bridge->stopDirector()`, then `delete g_vdo_bridge`.
-4. `g_room_state->unregisterSaveCallback()`, then `delete g_room_state`.
-5. `obs_frontend_remove_dock("vdoninja_director_dock")`, then
-   `delete g_director_dock`.
+3. Removes the dock. `obs_frontend_remove_dock("vdoninja_director_dock")`
+   deletes the OBS dock wrapper and the `DirectorDock` widget inside it, so
+   the plugin does not delete the widget again. If OBS did not accept the
+   dock at load, the plugin deletes it directly. `~DirectorDock()` clears the
+   room state callbacks, because the room state is deleted after the dock.
+4. `g_vdo_bridge->stopDirector()`, then `delete g_vdo_bridge`.
+5. `g_room_state->unregisterSaveCallback()`, then `delete g_room_state`.
 
 ---
 

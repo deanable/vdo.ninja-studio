@@ -40,7 +40,16 @@ The Return Feed setting persists across OBS restarts.
 
 ### Director show bar (1.0.22)
 
-A new **show bar** sits above the guest wall:
+A new **show bar** sits above the guest wall.
+
+In 1.0.34 the bar is compact. The view row has the view selector, **Live video**,
+and three menus: **Guests**, **Show** and **More**. The second row has
+**Talkback (hold)**, the chat box, **Send** and **Quick**. All controls are still
+there, now inside the menus:
+
+- **Guests** — Add/Remove/Mute selected, Add all, Remove all, Mute all, Active speaker.
+- **Show** — Save/Load show, Save/Load preset, Auto layout, Undo remove.
+- **More** — Details table, Hide Director page, Guest audio, Check, ISO.
 
 - **Show rundown** — Save guest order, slots, output state, mute and layout under a
   name. Load it later with one click. Guests match by name, because stream IDs
@@ -50,8 +59,8 @@ A new **show bar** sits above the guest wall:
   5 or more = 8. Runs on join and leave.
 - **Talkback (hold)** — Hold the button to send program audio to all guests.
   Release restores the prior Return Feed state. The API has no per-guest talkback.
-- **Selected actions** — Select rows in the details table, then use Add sel.,
-  Remove sel., or Mute sel. **Remove all** now asks for confirm.
+- **Selected actions** — Select rows in the details table, then use **Guests ▸
+  Add selected**, Remove selected, or Mute selected. **Remove all** asks for confirm.
 - **Undo remove** — Put the last removed guest back in the output for 10 seconds.
   Kick has no undo, so Kick now asks for confirm first.
 - **Hotkeys** — Ctrl+Shift+A add selected, Ctrl+Shift+R remove selected,
@@ -68,7 +77,7 @@ Per-guest sound is therefore mute only, plus Mute all. Talkback goes to all gues
 
 ### More dock tools (1.0.23)
 
-- **Hide Director page** — A checkbox in the view row hides the Director page picture.
+- **Hide Director page** — A checkbox in the **More** menu hides the Director page picture.
   It is on by default. All controls still work while the page is hidden.
 - **Chat send** — A chat box in the show bar. Enter or Send sends to all guests.
   **To selected guest** sends a director chat overlay to the first selected row.

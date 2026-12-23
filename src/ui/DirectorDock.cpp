@@ -195,12 +195,12 @@ void DirectorDock::setupGuestPage(QStackedWidget* bottomStack) {
 
     showTableCheck_ = new QCheckBox(QObject::tr("Details table"), guestPage);
     showTableCheck_->setChecked(false);
-    viewRow->addWidget(showTableCheck_);
+    showTableCheck_->setVisible(false); // in the More menu
 
     hidePageCheck_ = new QCheckBox(QObject::tr("Hide Director page"), guestPage);
     hidePageCheck_->setChecked(QSettings("VDO.Ninja", "Studio").value("hideDirectorPage", true).toBool());
     hidePageCheck_->setToolTip(QObject::tr("Hide the Director page picture. The page still runs and all controls still work. On by default."));
-    viewRow->addWidget(hidePageCheck_);
+    hidePageCheck_->setVisible(false); // in the More menu
     connect(hidePageCheck_, &QCheckBox::toggled, this, [this](bool c) {
         QSettings("VDO.Ninja", "Studio").setValue("hideDirectorPage", c);
         updatePreview();
@@ -210,8 +210,8 @@ void DirectorDock::setupGuestPage(QStackedWidget* bottomStack) {
     addAllButton->setToolTip(QObject::tr("Put every guest in the output."));
     auto* removeAllButton = new QPushButton(QObject::tr("Remove all"), guestPage);
     removeAllButton->setToolTip(QObject::tr("Take every guest out of the output."));
-    viewRow->addWidget(addAllButton);
-    viewRow->addWidget(removeAllButton);
+    addAllButton->setVisible(false); // in the Guests menu
+    removeAllButton->setVisible(false); // in the Guests menu
     auto setAll = [this](bool inOutput) {
         if (!wall_ || !vdoBridge_ || !sceneSelectorSpin) return;
         for (const auto& id : wall_->guestIds()) {
@@ -228,29 +228,23 @@ void DirectorDock::setupGuestPage(QStackedWidget* bottomStack) {
 
     // Show bar: rundown, presets, auto layout, talkback, selected actions, undo.
     auto* showRow = new QHBoxLayout();
-    showRow->addWidget(new QLabel(QObject::tr("Show:"), guestPage));
     rundownCombo_ = new QComboBox(guestPage);
     rundownCombo_->setEditable(true);
     rundownCombo_->setToolTip(QObject::tr("Save or load a show: guest order, slots, output, mute and layout. Guests match by name."));
-    showRow->addWidget(rundownCombo_);
+    rundownCombo_->setVisible(false); // in the Show menu
     auto* saveRundown = new QPushButton(QObject::tr("Save"), guestPage);
     auto* loadRundown = new QPushButton(QObject::tr("Load"), guestPage);
-    showRow->addWidget(saveRundown);
-    showRow->addWidget(loadRundown);
-    showRow->addWidget(new QLabel(QObject::tr("Preset:"), guestPage));
     presetCombo_ = new QComboBox(guestPage);
     presetCombo_->setEditable(true);
     presetCombo_->setToolTip(QObject::tr("Save or load a safe preset: scene, layout and slots only."));
-    showRow->addWidget(presetCombo_);
+    presetCombo_->setVisible(false); // in the Show menu
     auto* savePreset = new QPushButton(QObject::tr("Save"), guestPage);
     auto* loadPreset = new QPushButton(QObject::tr("Load"), guestPage);
-    showRow->addWidget(savePreset);
-    showRow->addWidget(loadPreset);
     autoLayoutCheck_ = new QCheckBox(QObject::tr("Auto layout"), guestPage);
     autoLayoutCheck_->setChecked(QSettings("VDO.Ninja", "Studio").value("autoLayout", false).toBool());
     autoLayoutCheck_->setToolTip(QObject::tr("Pick layout for the guest count: 1 guest = layout 1, 2 = 5, 3-4 = 7, 5+ = 8."));
     connect(autoLayoutCheck_, &QCheckBox::toggled, this, [](bool c){ QSettings("VDO.Ninja", "Studio").setValue("autoLayout", c); });
-    showRow->addWidget(autoLayoutCheck_);
+    autoLayoutCheck_->setVisible(false); // in the Show menu
     talkbackButton_ = new QPushButton(QObject::tr("Talkback (hold)"), guestPage);
     talkbackButton_->setToolTip(QObject::tr("Hold to send program audio to all guests. Release restores the prior Return Feed state. The API has no per-guest talkback."));
     showRow->addWidget(talkbackButton_);
@@ -260,14 +254,14 @@ void DirectorDock::setupGuestPage(QStackedWidget* bottomStack) {
     auto* muteAll = new QPushButton(QObject::tr("Mute all"), guestPage);
     muteAll->setCheckable(true);
     muteAll->setToolTip(QObject::tr("Mute every guest. The API has no per-guest volume, only mute."));
-    showRow->addWidget(addSel);
-    showRow->addWidget(remSel);
-    showRow->addWidget(muteSel);
-    showRow->addWidget(muteAll);
+    addSel->setVisible(false); // in the Guests menu
+    remSel->setVisible(false); // in the Guests menu
+    muteSel->setVisible(false); // in the Guests menu
+    muteAll->setVisible(false); // in the Guests menu
     undoButton_ = new QPushButton(QObject::tr("Undo remove"), guestPage);
     undoButton_->setEnabled(false);
     undoButton_->setToolTip(QObject::tr("Put the last removed guest back in the output (10 seconds)."));
-    showRow->addWidget(undoButton_);
+    undoButton_->setVisible(false); // in the Show menu
 
     // Active speaker: uses the audio of the OBS guest sources.
     activeSpeakerCheck_ = new QCheckBox(QObject::tr("Active speaker"), guestPage);
@@ -275,11 +269,11 @@ void DirectorDock::setupGuestPage(QStackedWidget* bottomStack) {
     activeSpeakerCheck_->setToolTip(QObject::tr(
         "Highlight the guest who speaks loudest. Uses the OBS guest sources and the "
         "VDO.Ninja highlight (solo video). Best effort."));
-    showRow->addWidget(activeSpeakerCheck_);
+    activeSpeakerCheck_->setVisible(false); // in the Guests menu
 
     auto* audioButton = new QPushButton(QObject::tr("Guest audio..."), guestPage);
     audioButton->setToolTip(QObject::tr("Set OBS volume, local mute and listen per guest."));
-    showRow->addWidget(audioButton);
+    audioButton->setVisible(false); // in the More menu
     connect(audioButton, &QPushButton::clicked, this, &DirectorDock::onOpenGuestAudio);
 
     // Per-guest local ISO recording: one .mkv file per guest.
@@ -341,11 +335,11 @@ void DirectorDock::setupGuestPage(QStackedWidget* bottomStack) {
         }
     });
     isoButton->setMenu(isoMenu);
-    showRow->addWidget(isoButton);
+    isoButton->setVisible(false); // its menu is a submenu of More
 
     auto* preflightButton = new QPushButton(QObject::tr("Check..."), guestPage);
     preflightButton->setToolTip(QObject::tr("Check guests, room, Return Feed and OBS before you go live."));
-    showRow->addWidget(preflightButton);
+    preflightButton->setVisible(false); // in the More menu
     connect(preflightButton, &QPushButton::clicked, this, [this]() {
         const QStringList issues = collectPreflightIssues();
         if (issues.isEmpty()) {
@@ -356,14 +350,13 @@ void DirectorDock::setupGuestPage(QStackedWidget* bottomStack) {
     });
 
     // Chat: send, quick messages, and incoming chat from the Director iframe.
-    showRow->addWidget(new QLabel(QObject::tr("Chat:"), guestPage));
     chatEdit_ = new QLineEdit(guestPage);
     chatEdit_->setPlaceholderText(QObject::tr("Message to send..."));
     chatEdit_->setToolTip(QObject::tr("Send a chat message. Incoming chat shows below when the iframe bridge is active."));
     showRow->addWidget(chatEdit_);
     chatToGuestCheck_ = new QCheckBox(QObject::tr("To selected guest"), guestPage);
     chatToGuestCheck_->setToolTip(QObject::tr("Send as a director chat overlay to the first selected guest. Off sends to everyone."));
-    showRow->addWidget(chatToGuestCheck_);
+    chatToGuestCheck_->setVisible(false); // in the Quick menu
     auto* chatSendButton = new QPushButton(QObject::tr("Send"), guestPage);
     showRow->addWidget(chatSendButton);
     connect(chatSendButton, &QPushButton::clicked, this, &DirectorDock::onSendChat);
@@ -375,6 +368,13 @@ void DirectorDock::setupGuestPage(QStackedWidget* bottomStack) {
     quickButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
     quickButton->setToolTip(QObject::tr("Send a ready-made chat message in one click. Uses To selected guest when it is on."));
     auto* quickMenu = new QMenu(quickButton);
+    {
+        QAction* toGuest = quickMenu->addAction(QObject::tr("To selected guest"));
+        toGuest->setCheckable(true);
+        toGuest->setChecked(chatToGuestCheck_->isChecked());
+        connect(toGuest, &QAction::toggled, chatToGuestCheck_, &QCheckBox::setChecked);
+        quickMenu->addSeparator();
+    }
     const QStringList quickMessages = {
         QObject::tr("You are live"),
         QObject::tr("Please mute"),
@@ -389,6 +389,141 @@ void DirectorDock::setupGuestPage(QStackedWidget* bottomStack) {
     }
     quickButton->setMenu(quickMenu);
     showRow->addWidget(quickButton);
+
+    // Compact menus keep the two rows short. The secondary widgets stay
+    // alive (hidden), so their settings and state readers still work.
+    auto makeMenuButton = [guestPage](const QString& text, const QString& tip) {
+        auto* btn = new QToolButton(guestPage);
+        btn->setText(text);
+        btn->setPopupMode(QToolButton::InstantPopup);
+        btn->setToolButtonStyle(Qt::ToolButtonTextOnly);
+        btn->setToolTip(tip);
+        return btn;
+    };
+
+    // Guests: actions on the selected guests, add/remove all, mute all, active speaker.
+    auto* guestsButton = makeMenuButton(QObject::tr("Guests"), QObject::tr("Add, remove or mute guests."));
+    auto* guestsMenu = new QMenu(guestsButton);
+    auto addTrigger = [guestsMenu](const QString& text, QAbstractButton* button) {
+        QAction* action = guestsMenu->addAction(text);
+        action->setEnabled(button->isEnabled());
+        connect(action, &QAction::triggered, button, &QAbstractButton::click);
+        return action;
+    };
+    addTrigger(QObject::tr("Add selected"), addSel);
+    addTrigger(QObject::tr("Remove selected"), remSel);
+    addTrigger(QObject::tr("Mute selected"), muteSel);
+    guestsMenu->addSeparator();
+    addTrigger(QObject::tr("Add all"), addAllButton);
+    addTrigger(QObject::tr("Remove all"), removeAllButton);
+    guestsMenu->addSeparator();
+    auto addCheck = [guestsMenu](const QString& text, QAbstractButton* button) {
+        QAction* action = guestsMenu->addAction(text);
+        action->setCheckable(true);
+        action->setChecked(button->isChecked());
+        connect(action, &QAction::toggled, button, &QAbstractButton::setChecked);
+        return action;
+    };
+    addCheck(QObject::tr("Mute all"), muteAll);
+    addCheck(QObject::tr("Active speaker"), activeSpeakerCheck_);
+    connect(guestsMenu, &QMenu::aboutToShow, this, [this, guestsMenu, muteAll]() {
+        for (QAction* a : guestsMenu->actions()) {
+            if (!a->isCheckable()) continue;
+            a->setChecked(a->text() == QObject::tr("Mute all") ? muteAll->isChecked()
+                                                                 : activeSpeakerCheck_ && activeSpeakerCheck_->isChecked());
+        }
+    });
+    guestsButton->setMenu(guestsMenu);
+    viewRow->addWidget(guestsButton);
+
+    // Show: shows and presets, auto layout, undo.
+    auto* showButton = makeMenuButton(QObject::tr("Show"), QObject::tr("Save or load a show or preset, auto layout, undo."));
+    auto* showMenu = new QMenu(showButton);
+    connect(showMenu, &QMenu::aboutToShow, this,
+            [this, showMenu]() {
+        showMenu->clear();
+        auto save = [this, showMenu](const QString& title, const QString& prompt, const QString& group,
+                                     QComboBox* combo, const QString& defaultName) {
+            QAction* action = showMenu->addAction(title);
+            connect(action, &QAction::triggered, this, [this, prompt, group, combo, defaultName]() {
+                if (!combo) return;
+                bool ok = false;
+                const QString name = QInputDialog::getText(this, QObject::tr("Save"), prompt,
+                    QLineEdit::Normal, defaultName, &ok).trimmed();
+                if (!ok || name.isEmpty()) return;
+                combo->setCurrentText(name);
+                if (group == QStringLiteral("rundowns")) onSaveRundown();
+                else onSavePreset();
+            });
+        };
+        auto load = [this, showMenu](const QString& title, QComboBox* combo, const QString& group) {
+            QMenu* sub = showMenu->addMenu(title);
+            if (!combo) return;
+            refreshShowCombos();
+            if (combo->count() == 0) {
+                QAction* none = sub->addAction(QObject::tr("No saved items"));
+                none->setEnabled(false);
+                return;
+            }
+            for (int i = 0; i < combo->count(); ++i) {
+                const QString name = combo->itemText(i);
+                QAction* action = sub->addAction(name);
+                connect(action, &QAction::triggered, this, [this, combo, group, name]() {
+                    combo->setCurrentText(name);
+                    if (group == QStringLiteral("rundowns")) onLoadRundown();
+                    else onLoadPreset();
+                });
+            }
+        };
+        save(QObject::tr("Save show..."), QObject::tr("Show name:"), QStringLiteral("rundowns"),
+             rundownCombo_, rundownCombo_ ? rundownCombo_->currentText() : QString());
+        load(QObject::tr("Load show"), rundownCombo_, QStringLiteral("rundowns"));
+        showMenu->addSeparator();
+        save(QObject::tr("Save preset..."), QObject::tr("Preset name:"), QStringLiteral("presets"),
+             presetCombo_, presetCombo_ ? presetCombo_->currentText() : QString());
+        load(QObject::tr("Load preset"), presetCombo_, QStringLiteral("presets"));
+        showMenu->addSeparator();
+        QAction* autoLayout = showMenu->addAction(QObject::tr("Auto layout"));
+        autoLayout->setCheckable(true);
+        autoLayout->setChecked(autoLayoutCheck_ && autoLayoutCheck_->isChecked());
+        connect(autoLayout, &QAction::toggled, this, [this](bool c) {
+            if (autoLayoutCheck_) autoLayoutCheck_->setChecked(c);
+        });
+        QAction* undo = showMenu->addAction(QObject::tr("Undo remove"));
+        undo->setEnabled(undoButton_ && undoButton_->isEnabled());
+        connect(undo, &QAction::triggered, this, [this]() {
+            if (undoButton_ && undoButton_->isEnabled()) undoButton_->click();
+        });
+    });
+    showButton->setMenu(showMenu);
+    viewRow->addWidget(showButton);
+
+    // More: details table, Director page, guest audio, preflight check, ISO.
+    auto* moreButton = makeMenuButton(QObject::tr("More"), QObject::tr("Extra options: details table, page, guest audio, checks and ISO."));
+    auto* moreMenu = new QMenu(moreButton);
+    connect(moreMenu, &QMenu::aboutToShow, this,
+            [this, moreMenu, preflightButton, isoButton]() {
+        moreMenu->clear();
+        auto check = [moreMenu](const QString& text, QCheckBox* box) {
+            if (!box) return;
+            QAction* action = moreMenu->addAction(text);
+            action->setCheckable(true);
+            action->setChecked(box->isChecked());
+            connect(action, &QAction::toggled, box, &QCheckBox::setChecked);
+        };
+        check(QObject::tr("Details table"), showTableCheck_);
+        check(QObject::tr("Hide Director page"), hidePageCheck_);
+        // Both checkboxes are member pointers; this lambda runs in the dock.
+        moreMenu->addSeparator();
+        QAction* audio = moreMenu->addAction(QObject::tr("Guest audio..."));
+        connect(audio, &QAction::triggered, this, &DirectorDock::onOpenGuestAudio);
+        QAction* checkNow = moreMenu->addAction(QObject::tr("Check..."));
+        connect(checkNow, &QAction::triggered, preflightButton, &QPushButton::click);
+        moreMenu->addSeparator();
+        if (isoButton && isoButton->menu()) moreMenu->addMenu(isoButton->menu());
+    });
+    moreButton->setMenu(moreMenu);
+    viewRow->addWidget(moreButton);
 
     bannerLabel_ = new QLabel(guestPage);
     bannerLabel_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
@@ -742,6 +877,13 @@ void DirectorDock::setupLoginPanel(QVBoxLayout* mainLayout) {
 }
 
 DirectorDock::~DirectorDock() {
+    // The room state can live longer than the dock during unload. Drop the
+    // callbacks that capture this before any of them can fire.
+    if (roomStateManager_) {
+        roomStateManager_->onGuestJoinedCallback = nullptr;
+        roomStateManager_->onGuestLeftCallback = nullptr;
+        roomStateManager_->onGuestStateChangedCallback = nullptr;
+    }
     if (isoTimer_) isoTimer_->stop();
     if (feedbackTimer_) feedbackTimer_->stop();
     if (feedbackDetector_) feedbackDetector_->stop();
@@ -1456,6 +1598,13 @@ void DirectorDock::onGuestJoined(const std::string& streamId, const std::string&
         GuestTileState tile;
         tile.streamId = data.streamId;
         tile.label = data.label;
+        // Start from the page's real state, not from the defaults.
+        if (roomStateManager_) {
+            if (auto g = roomStateManager_->getGuest(data.streamId)) {
+                tile.blinded = g->isBlinded;
+                tile.hidden = g->isHidden;
+            }
+        }
         wall_->addGuest(tile);
     }
     // Reconnect check: same name left less than 60 seconds ago.

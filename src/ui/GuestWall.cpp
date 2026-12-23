@@ -897,23 +897,22 @@ void GuestWall::mousePressEvent(QMouseEvent* event) {
                 dragTarget_ = -1;
                 return;
             }
-        } else {
+        } else if (button == BtnOnAir) {
             // Show the new state at once. The next poll corrects it if the
             // command did not take effect.
-            if (button == BtnMute) {
-                tile.state.muted = !tile.state.muted;
-            } else if (button == BtnBlind) {
-                tile.state.blinded = !tile.state.blinded;
-            } else if (button == BtnOnAir) {
-                tile.state.onAir = !tile.state.onAir;
-            } else if (button == BtnHide) {
-                tile.state.hidden = !tile.state.hidden;
-            } else if (button == BtnHighlight) {
-                tile.state.featured = !tile.state.featured;
-            }
+            tile.state.onAir = !tile.state.onAir;
+            tile.dirty = true;
+            repaintOverlays();
+        } else if (button == BtnMute) {
+            tile.state.muted = !tile.state.muted;
+            tile.dirty = true;
+            repaintOverlays();
+        } else if (button == BtnHighlight) {
+            tile.state.featured = !tile.state.featured;
             tile.dirty = true;
             repaintOverlays();
         }
+        // Hide and Blind change only when the page confirms the new state.
     }
 
     if (slotClick) {

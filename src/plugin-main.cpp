@@ -48,6 +48,8 @@ namespace {
 static DirectorDock* g_director_dock = nullptr;
 static VdoBridge* g_vdo_bridge = nullptr;
 static RoomStateManager* g_room_state = nullptr;
+// True when OBS accepted the dock. OBS then owns the wrapper and the widget.
+static bool g_director_dock_added = false;
 
 } // namespace
 
@@ -109,8 +111,8 @@ bool obs_module_load(void)
 
     // Create and register DirectorDock (QWidget subclass)
     g_director_dock = new DirectorDock();
-    obs_frontend_add_dock_by_id("vdoninja_director_dock", "VDO.Ninja Director",
-                                 g_director_dock);
+    g_director_dock_added = obs_frontend_add_dock_by_id(
+        "vdoninja_director_dock", "VDO.Ninja Director", g_director_dock);
 
     // Initialize VdoBridge with RoomStateManager for state mutations
     g_vdo_bridge = new VdoBridge(g_room_state);
@@ -203,6 +205,20 @@ void obs_module_unload(void)
     // sources, and OBS frees those before the module unloads.
     vdo_guest_source_manager.clearState();
 
+    // Remove the dock first. OBS owns the QDockWidget wrapper, and the wrapper
+    // owns the DirectorDock widget. obs_frontend_remove_dock deletes both, so
+    // do not delete the widget again. The dock may still use the bridge and
+    // the room state in its destructor, so keep those alive until now.
+    if (g_director_dock) {
+        if (g_director_dock_added) {
+            obs_frontend_remove_dock("vdoninja_director_dock");
+        } else {
+            delete g_director_dock;
+        }
+        g_director_dock = nullptr;
+        g_director_dock_added = false;
+    }
+
     // Clean up VdoBridge
     if (g_vdo_bridge) {
         g_vdo_bridge->stopDirector();
@@ -215,12 +231,5 @@ void obs_module_unload(void)
         g_room_state->unregisterSaveCallback();
         delete g_room_state;
         g_room_state = nullptr;
-    }
-
-    // Clean up dock
-    if (g_director_dock) {
-        obs_frontend_remove_dock("vdoninja_director_dock");
-        delete g_director_dock;
-        g_director_dock = nullptr;
     }
 }
