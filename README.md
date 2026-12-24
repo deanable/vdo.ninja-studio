@@ -24,7 +24,7 @@ The room bar includes an **Auto-add to output** checkbox. When it is on,
 every guest that joins the room is added to the output scene automatically.
 The scene number is the one in the **Output scene** selector (1-8).
 
-This saves you from clicking **Add** for each guest.
+This saves you from clicking **On air** for each guest.
 
 ### Return Feed (OBS Program to Guests)
 
@@ -42,14 +42,19 @@ The Return Feed setting persists across OBS restarts.
 
 A new **show bar** sits above the guest wall.
 
-In 1.0.34 the bar is compact. The view row has the view selector, **Live video**,
-and three menus: **Guests**, **Show** and **More**. The second row has
-**Talkback (hold)**, the chat box, **Send** and **Quick**. All controls are still
-there, now inside the menus:
+The room bar has four named zones: **Room** (room name, password, Start Room /
+Stop Room), **Output** (scene, bitrate, Auto-add new guests), **Share** (**Invite**
+link menu) and **Feed** (**Return feed**, **Talkback**). One overflow button
+(ellipsis icon, "More options") at the end opens the overflow menu: **Settings...**, **Room management**, **ISO
+recording**, **Preflight check**, **Details table**, **Hide Director page** and
+**Guest audio...**.
 
-- **Guests** — Add/Remove/Mute selected, Add all, Remove all, Mute all, Active speaker.
-- **Show** — Save/Load show, Save/Load preset, Auto layout, Undo remove.
-- **More** — Details table, Hide Director page, Guest audio, Check, ISO.
+The view row has the view selector, **Live video**, **Layout: <name>** and
+two menus: **Guests** and **Show**. The Layout button opens a 3 x 3 grid of
+layout previews. The second row has the chat box, **Send** and **Quick**.
+
+- **Guests** — Put selected on air, Take selected off air, Mute selected on VDO, Put all on air, Take all off air, Mute all on VDO, Active speaker.
+- **Show** — Save/Load show, Save/Load preset, Auto layout, Undo.
 
 - **Show rundown** — Save guest order, slots, output state, mute and layout under a
   name. Load it later with one click. Guests match by name, because stream IDs
@@ -59,15 +64,28 @@ there, now inside the menus:
   5 or more = 8. Runs on join and leave.
 - **Talkback (hold)** — Hold the button to send program audio to all guests.
   Release restores the prior Return Feed state. The API has no per-guest talkback.
-- **Selected actions** — Select rows in the details table, then use **Guests ▸
-  Add selected**, Remove selected, or Mute selected. **Remove all** asks for confirm.
-- **Undo remove** — Put the last removed guest back in the output for 10 seconds.
-  Kick has no undo, so Kick now asks for confirm first.
-- **Hotkeys** — Ctrl+Shift+A add selected, Ctrl+Shift+R remove selected,
-  Ctrl+Shift+M mute selected, Ctrl+Z undo remove.
-- **Health column** — The details table shows Good, Fair, or Poor per guest, from
-  bitrate and packet loss. The API sends no signal value. Tiles already turn red
-  on high packet loss.
+- **One selection** — Click a tile to select a guest. Ctrl+click adds or removes a
+  tile. The details table uses the same selection, so you can select in either
+  place. Then use **Guests ▸ Put selected on air**, **Take selected off air**, or
+  **Mute selected on VDO**. **Take all off air** asks for confirm.
+- **Tile controls** — Each tile has three controls: **Mute/Unmute**,
+  **On air/Off air**, and **More**. **More** opens Camera off/Camera on, Hide
+  from room/Show in room, Highlight, Copy stream ID, Copy solo link, Rename…
+  and **Kick from room** (red, asks first). The tile body selects the guest;
+  drag a tile onto another tile to swap slots.
+- **Undo** — Put the last guest taken off air back on air for 10 seconds.
+  Kick asks for confirm first.
+- **Hotkeys** — Ctrl+Shift+A put selected on air, Ctrl+Shift+R take selected off
+  air, Ctrl+Shift+M mute selected on VDO, Ctrl+Z undo. The menus show them.
+- **Stop and Terminate ask first** — **Stop Room** (red while the room runs)
+  and **Terminate** (red) ask for confirmation. Controls that need a running
+  room are grey (disabled), not hidden.
+- **One notice area** — Undo, reconnect, auto-add and Poor connection notices
+  show in one banner above the guest wall.
+- **Health column** — The details table is read-only. It shows Name, Tally, Slot,
+  Bitrate, Resolution and Health (Good, Fair, or Poor from bitrate and packet
+  loss). The API sends no signal value. Tiles already turn red on high packet
+  loss.
 - **Safe leave** — When a guest leaves or you kick a guest, the dock takes the guest
   out of the output first. The banner names the guest. A guest who returns within
   60 seconds shows as reconnected.
@@ -77,7 +95,7 @@ Per-guest sound is therefore mute only, plus Mute all. Talkback goes to all gues
 
 ### More dock tools (1.0.23)
 
-- **Hide Director page** — A checkbox in the **More** menu hides the Director page picture.
+- **Hide Director page** — A checkable item in the overflow menu hides the Director page picture.
   It is on by default. All controls still work while the page is hidden.
 - **Chat send** — A chat box in the show bar. Enter or Send sends to all guests.
   **To selected guest** sends a director chat overlay to the first selected row.
@@ -103,7 +121,7 @@ Per-guest sound is therefore mute only, plus Mute all. Talkback goes to all gues
   of the OBS guest sources and the VDO.Ninja highlight (`soloVideo`). Best
   effort: it needs guest sources in a scene, and it only toggles the highlight
   when the room state agrees.
-- **Check... (preflight)** — Lists problems before you go live: room not
+- **Preflight check** — Lists problems before you go live: room not
   running, guests muted or blinded, guests not in the output, guests with a Poor
   connection, room without a password, Return Feed on, Return Feed on while an
   OBS guest source is set to Listen (OBS Monitor Only), and OBS not streaming
@@ -228,7 +246,7 @@ When you bump the version, change these three files together:
 3. Click **Connect to vdo.ninja**.
 4. Type the room name. Turn on **Password protected** if the room has a
    password. Click **Start Room**.
-5. Copy an invite link with **Copy Invite** and send it to a guest.
+5. Copy an invite link with **Invite** and send it to a guest.
    The arrow next to the button has other link types:
    guest invite, guest invite with a name, guest invite with a stream ID,
    and a co-director link.
@@ -248,14 +266,8 @@ over the tile:
 | --- | --- |
 | Slot badge | Click to pick a layout slot (1-10) or **No slot**. The color matches the VDO.Ninja mixer. |
 | Mute / Unmute | Mute or unmute the guest microphone. |
-| Blind / Unblind | Turn the guest camera off or on. |
-| Add / Remove | Put the guest in the output scene, or take the guest out. |
-| Hide / Unhide | Hide or show the guest in the room video (like the mixer Hide button). |
-| Kick | Remove the guest from the room. |
-| Highlight | Toggle the solo video (highlight) of the guest for everyone. |
-| Copy ID | Copy the guest stream ID. |
-| Copy link | Copy the guest solo view link. |
-| Rename | Give the guest a new display name in the room. |
+| On air / Off air | Put the guest in the output scene, or take the guest out. |
+| More | Opens the **More** menu: Camera off/on, Hide from room/Show in room, Highlight, Copy stream ID, Copy solo link, Rename… and **Kick from room**. |
 
 Drag one tile onto another tile to swap their slots.
 

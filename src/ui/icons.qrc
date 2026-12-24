@@ -1,0 +1,29 @@
+<RCC>
+  <qresource prefix="/vdoninja">
+    <file>icons/camera-off.svg</file>
+    <file>icons/check-circle.svg</file>
+    <file>icons/ellipsis.svg</file>
+    <file>icons/eye-off.svg</file>
+    <file>icons/gauge.svg</file>
+    <file>icons/gear.svg</file>
+    <file>icons/grid.svg</file>
+    <file>icons/hash.svg</file>
+    <file>icons/headphones.svg</file>
+    <file>icons/layers.svg</file>
+    <file>icons/link.svg</file>
+    <file>icons/mic-off.svg</file>
+    <file>icons/mic.svg</file>
+    <file>icons/off-air.svg</file>
+    <file>icons/on-air.svg</file>
+    <file>icons/pencil.svg</file>
+    <file>icons/play.svg</file>
+    <file>icons/record.svg</file>
+    <file>icons/send.svg</file>
+    <file>icons/star.svg</file>
+    <file>icons/stop.svg</file>
+    <file>icons/talkback.svg</file>
+    <file>icons/undo.svg</file>
+    <file>icons/user-minus.svg</file>
+    <file>icons/user-plus.svg</file>
+  </qresource>
+</RCC>

@@ -28,8 +28,13 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
 
 #include <QtCore/QDateTime>
 #include <QtCore/QEasingCurve>
+#include <QtCore/QItemSelectionModel>
 #include <QtCore/QPropertyAnimation>
 #include <QtCore/QVariant>
+
+#include <algorithm>
+
+#include "DockIcons.hpp"
 
 #include <QtGui/QAction>
 #include <QtGui/QClipboard>
@@ -37,19 +42,19 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
 #include <QtGui/QIcon>
 #include <QtGui/QPainter>
 #include <QtGui/QPixmap>
-#include <QtGui/QShortcut>
 
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QButtonGroup>
 #include <QtWidgets/QDialog>
+#include <QtWidgets/QGridLayout>
 #include <QtWidgets/QInputDialog>
 #include <QtWidgets/QLineEdit>
 #include <QtWidgets/QMenu>
 #include <QtWidgets/QMessageBox>
 #include <QtWidgets/QPlainTextEdit>
-#include <QtWidgets/QScrollArea>
 #include <QtWidgets/QSlider>
 #include <QtWidgets/QToolTip>
+#include <QtWidgets/QWidgetAction>
 
 #include <obs-audio-controls.h>
 #include <algorithm>
@@ -99,18 +104,36 @@ QColor layoutSlotColor(int slot) {
 
 } // namespace
 
+namespace {
+
+/// Primary button: blue, used for the start action.
+const char* const kPrimaryButtonStyle =
+    "QPushButton { background-color: #2563eb; color: white; font-weight: bold;"
+    " padding: 4px 12px; border: none; border-radius: 3px; }"
+    "QPushButton:hover { background-color: #1d4ed8; }"
+    "QPushButton:disabled { background-color: #444; color: #999; }";
+
+/// Danger button: red, used for Stop room and Terminate.
+const char* const kDangerButtonStyle =
+    "QPushButton { background-color: #b91c1c; color: white; font-weight: bold;"
+    " padding: 4px 12px; border: none; border-radius: 3px; }"
+    "QPushButton:hover { background-color: #991b1b; }"
+    "QPushButton:disabled { background-color: #444; color: #999; }";
+
+/// Icon colour on red or blue buttons.
+const QColor kOnColorIcon(QStringLiteral("#ffffff"));
+
+} // namespace
+
 DirectorDock::DirectorDock(QWidget* parent) : QWidget(parent),
     roomStarted(false),
     bottomStack(nullptr),
     roomManagementPanel(nullptr),
     roomTable(nullptr),
-    roomMgmtToggleButton(nullptr),
     roomNameEdit(nullptr),
     roomPasswordEdit(nullptr),
     startButton(nullptr),
-    disconnectButton(nullptr),
     copyInviteButton(nullptr),
-    settingsButton(nullptr),
     bitrateBar(nullptr),
     roomBitrateSpin(nullptr),
     bitrateApplyButton(nullptr),
@@ -131,17 +154,11 @@ DirectorDock::DirectorDock(QWidget* parent) : QWidget(parent),
     fullUIContainer = new QWidget(this);
     auto* fullUILayout = new QVBoxLayout(fullUIContainer);
 
-    // Room Bar
+    // Room Bar: Room / Output / Share / Feed zones and the overflow button.
+    // The bitrate controls live in the Output zone.
     setupRoomBar();
-    auto* roomContainer = roomNameEdit ? roomNameEdit->parentWidget() : nullptr;
-    if (roomContainer) {
-        fullUILayout->addWidget(roomContainer);
-    }
-
-    // Room-wide bitrate bar
-    setupBitrateBar();
-    if (bitrateBar) {
-        fullUILayout->addWidget(bitrateBar);
+    if (roomBar_) {
+        fullUILayout->addWidget(roomBar_);
     }
 
     // Bottom view switcher: Guests vs Room Management
@@ -193,25 +210,30 @@ void DirectorDock::setupGuestPage(QStackedWidget* bottomStack) {
     showVideoCheck_->setChecked(QSettings("VDO.Ninja", "Studio").value("showVideo", true).toBool());
     viewRow->addWidget(showVideoCheck_);
 
-    showTableCheck_ = new QCheckBox(QObject::tr("Details table"), guestPage);
-    showTableCheck_->setChecked(false);
-    showTableCheck_->setVisible(false); // in the More menu
+    actDetailsTable_ = new QAction(QObject::tr("Details table"), this);
+    actDetailsTable_->setIcon(DockIcons::icon(QStringLiteral("layers")));
+    actDetailsTable_->setCheckable(true);
+    actDetailsTable_->setChecked(false);
+    connect(actDetailsTable_, &QAction::toggled, this, [this](bool checked) {
+        if (guestTable) guestTable->setVisible(checked);
+    });
 
-    hidePageCheck_ = new QCheckBox(QObject::tr("Hide Director page"), guestPage);
-    hidePageCheck_->setChecked(QSettings("VDO.Ninja", "Studio").value("hideDirectorPage", true).toBool());
-    hidePageCheck_->setToolTip(QObject::tr("Hide the Director page picture. The page still runs and all controls still work. On by default."));
-    hidePageCheck_->setVisible(false); // in the More menu
-    connect(hidePageCheck_, &QCheckBox::toggled, this, [this](bool c) {
+    actHidePage_ = new QAction(QObject::tr("Hide Director page"), this);
+    actHidePage_->setIcon(DockIcons::icon(QStringLiteral("eye-off")));
+    actHidePage_->setCheckable(true);
+    actHidePage_->setChecked(QSettings("VDO.Ninja", "Studio").value("hideDirectorPage", true).toBool());
+    actHidePage_->setToolTip(QObject::tr("Hide the Director page picture. The page still runs and all controls still work. On by default."));
+    connect(actHidePage_, &QAction::toggled, this, [this](bool c) {
         QSettings("VDO.Ninja", "Studio").setValue("hideDirectorPage", c);
         updatePreview();
     });
 
-    auto* addAllButton = new QPushButton(QObject::tr("Add all"), guestPage);
-    addAllButton->setToolTip(QObject::tr("Put every guest in the output."));
-    auto* removeAllButton = new QPushButton(QObject::tr("Remove all"), guestPage);
-    removeAllButton->setToolTip(QObject::tr("Take every guest out of the output."));
-    addAllButton->setVisible(false); // in the Guests menu
-    removeAllButton->setVisible(false); // in the Guests menu
+    actAddAll_ = new QAction(QObject::tr("Put all on air"), this);
+    actAddAll_->setIcon(DockIcons::icon(QStringLiteral("on-air")));
+    actAddAll_->setToolTip(QObject::tr("Put every guest on air."));
+    actRemoveAll_ = new QAction(QObject::tr("Take all off air"), this);
+    actRemoveAll_->setIcon(DockIcons::icon(QStringLiteral("off-air")));
+    actRemoveAll_->setToolTip(QObject::tr("Take every guest off air."));
     auto setAll = [this](bool inOutput) {
         if (!wall_ || !vdoBridge_ || !sceneSelectorSpin) return;
         for (const auto& id : wall_->guestIds()) {
@@ -220,10 +242,10 @@ void DirectorDock::setupGuestPage(QStackedWidget* bottomStack) {
             setGuestOnAir(id, inOutput);
         }
     };
-    connect(addAllButton, &QPushButton::clicked, this, [setAll]() { setAll(true); });
-    connect(removeAllButton, &QPushButton::clicked, this, [setAll]() {
-        if (QMessageBox::question(nullptr, QObject::tr("Remove all"),
-              QObject::tr("Take every guest out of the output?")) == QMessageBox::Yes) setAll(false);
+    connect(actAddAll_, &QAction::triggered, this, [setAll]() { setAll(true); });
+    connect(actRemoveAll_, &QAction::triggered, this, [this, setAll]() {
+        if (QMessageBox::question(this, QObject::tr("Take all off air"),
+              QObject::tr("Take every guest off air?")) == QMessageBox::Yes) setAll(false);
     });
 
     // Show bar: rundown, presets, auto layout, talkback, selected actions, undo.
@@ -232,49 +254,98 @@ void DirectorDock::setupGuestPage(QStackedWidget* bottomStack) {
     rundownCombo_->setEditable(true);
     rundownCombo_->setToolTip(QObject::tr("Save or load a show: guest order, slots, output, mute and layout. Guests match by name."));
     rundownCombo_->setVisible(false); // in the Show menu
-    auto* saveRundown = new QPushButton(QObject::tr("Save"), guestPage);
-    auto* loadRundown = new QPushButton(QObject::tr("Load"), guestPage);
     presetCombo_ = new QComboBox(guestPage);
     presetCombo_->setEditable(true);
     presetCombo_->setToolTip(QObject::tr("Save or load a safe preset: scene, layout and slots only."));
     presetCombo_->setVisible(false); // in the Show menu
-    auto* savePreset = new QPushButton(QObject::tr("Save"), guestPage);
-    auto* loadPreset = new QPushButton(QObject::tr("Load"), guestPage);
-    autoLayoutCheck_ = new QCheckBox(QObject::tr("Auto layout"), guestPage);
-    autoLayoutCheck_->setChecked(QSettings("VDO.Ninja", "Studio").value("autoLayout", false).toBool());
-    autoLayoutCheck_->setToolTip(QObject::tr("Pick layout for the guest count: 1 guest = layout 1, 2 = 5, 3-4 = 7, 5+ = 8."));
-    connect(autoLayoutCheck_, &QCheckBox::toggled, this, [](bool c){ QSettings("VDO.Ninja", "Studio").setValue("autoLayout", c); });
-    autoLayoutCheck_->setVisible(false); // in the Show menu
-    talkbackButton_ = new QPushButton(QObject::tr("Talkback (hold)"), guestPage);
-    talkbackButton_->setToolTip(QObject::tr("Hold to send program audio to all guests. Release restores the prior Return Feed state. The API has no per-guest talkback."));
-    showRow->addWidget(talkbackButton_);
-    auto* addSel = new QPushButton(QObject::tr("Add sel."), guestPage);
-    auto* remSel = new QPushButton(QObject::tr("Remove sel."), guestPage);
-    auto* muteSel = new QPushButton(QObject::tr("Mute sel."), guestPage);
-    auto* muteAll = new QPushButton(QObject::tr("Mute all"), guestPage);
-    muteAll->setCheckable(true);
-    muteAll->setToolTip(QObject::tr("Mute every guest. The API has no per-guest volume, only mute."));
-    addSel->setVisible(false); // in the Guests menu
-    remSel->setVisible(false); // in the Guests menu
-    muteSel->setVisible(false); // in the Guests menu
-    muteAll->setVisible(false); // in the Guests menu
-    undoButton_ = new QPushButton(QObject::tr("Undo remove"), guestPage);
-    undoButton_->setEnabled(false);
-    undoButton_->setToolTip(QObject::tr("Put the last removed guest back in the output (10 seconds)."));
-    undoButton_->setVisible(false); // in the Show menu
+    actSaveShow_ = new QAction(QObject::tr("Save show..."), this);
+    connect(actSaveShow_, &QAction::triggered, this, [this]() {
+        if (!rundownCombo_) return;
+        bool ok = false;
+        const QString name = QInputDialog::getText(this, QObject::tr("Save"), QObject::tr("Show name:"),
+            QLineEdit::Normal, rundownCombo_->currentText(), &ok).trimmed();
+        if (!ok || name.isEmpty()) return;
+        rundownCombo_->setCurrentText(name);
+        onSaveRundown();
+    });
+    actSavePreset_ = new QAction(QObject::tr("Save preset..."), this);
+    connect(actSavePreset_, &QAction::triggered, this, [this]() {
+        if (!presetCombo_) return;
+        bool ok = false;
+        const QString name = QInputDialog::getText(this, QObject::tr("Save"), QObject::tr("Preset name:"),
+            QLineEdit::Normal, presetCombo_->currentText(), &ok).trimmed();
+        if (!ok || name.isEmpty()) return;
+        presetCombo_->setCurrentText(name);
+        onSavePreset();
+    });
+    actAutoLayout_ = new QAction(QObject::tr("Auto layout"), this);
+    actAutoLayout_->setCheckable(true);
+    actAutoLayout_->setChecked(QSettings("VDO.Ninja", "Studio").value("autoLayout", false).toBool());
+    actAutoLayout_->setToolTip(QObject::tr("Pick layout for the guest count: 1 guest = layout 1, 2 = 5, 3-4 = 7, 5+ = 8."));
+    connect(actAutoLayout_, &QAction::toggled, this, [](bool c){ QSettings("VDO.Ninja", "Studio").setValue("autoLayout", c); });
+    actAddSelected_ = new QAction(QObject::tr("Put selected on air"), this);
+    actAddSelected_->setIcon(DockIcons::icon(QStringLiteral("on-air")));
+    actAddSelected_->setToolTip(QObject::tr("Put the selected guests on air."));
+    actAddSelected_->setShortcut(QKeySequence(QObject::tr("Ctrl+Shift+A")));
+    connect(actAddSelected_, &QAction::triggered, this, &DirectorDock::onAddSelected);
+    actRemoveSelected_ = new QAction(QObject::tr("Take selected off air"), this);
+    actRemoveSelected_->setIcon(DockIcons::icon(QStringLiteral("off-air")));
+    actRemoveSelected_->setToolTip(QObject::tr("Take the selected guests off air."));
+    actRemoveSelected_->setShortcut(QKeySequence(QObject::tr("Ctrl+Shift+R")));
+    connect(actRemoveSelected_, &QAction::triggered, this, &DirectorDock::onRemoveSelected);
+    actMuteSelected_ = new QAction(QObject::tr("Mute selected on VDO"), this);
+    actMuteSelected_->setIcon(DockIcons::icon(QStringLiteral("mic-off")));
+    actMuteSelected_->setToolTip(QObject::tr("Mute the selected guests on VDO.Ninja. This does not mute them in OBS."));
+    actMuteSelected_->setShortcut(QKeySequence(QObject::tr("Ctrl+Shift+M")));
+    connect(actMuteSelected_, &QAction::triggered, this, &DirectorDock::onMuteSelected);
+    actMuteAll_ = new QAction(QObject::tr("Mute all on VDO"), this);
+    actMuteAll_->setIcon(DockIcons::icon(QStringLiteral("mic-off")));
+    actMuteAll_->setCheckable(true);
+    actMuteAll_->setToolTip(QObject::tr("Mute every guest on VDO.Ninja. This does not mute them in OBS. The API has no per-guest volume, only mute."));
+    connect(actMuteAll_, &QAction::toggled, this, &DirectorDock::onMuteAll);
+    actUndoRemove_ = new QAction(QObject::tr("Undo"), this);
+    actUndoRemove_->setIcon(DockIcons::icon(QStringLiteral("undo")));
+    actUndoRemove_->setEnabled(false);
+    actUndoRemove_->setShortcut(QKeySequence(QObject::tr("Ctrl+Z")));
+    actUndoRemove_->setToolTip(QObject::tr("Put the last guest taken off air back on air, or undo a kick (10 seconds)."));
+    connect(actUndoRemove_, &QAction::triggered, this, [this]() {
+        if (!lastKickedId_.empty()) {
+            onUndoKick();
+        } else {
+            onUndoRemove();
+        }
+    });
+    // Add the hotkey actions to the page so the shortcuts work even before a
+    // menu that holds them is built or opened.
+    guestPage->addAction(actAddSelected_);
+    guestPage->addAction(actRemoveSelected_);
+    guestPage->addAction(actMuteSelected_);
+    guestPage->addAction(actUndoRemove_);
 
     // Active speaker: uses the audio of the OBS guest sources.
-    activeSpeakerCheck_ = new QCheckBox(QObject::tr("Active speaker"), guestPage);
-    activeSpeakerCheck_->setChecked(QSettings("VDO.Ninja", "Studio").value("activeSpeaker", false).toBool());
-    activeSpeakerCheck_->setToolTip(QObject::tr(
+    actActiveSpeaker_ = new QAction(QObject::tr("Active speaker"), this);
+    actActiveSpeaker_->setIcon(DockIcons::icon(QStringLiteral("star")));
+    actActiveSpeaker_->setCheckable(true);
+    actActiveSpeaker_->setChecked(QSettings("VDO.Ninja", "Studio").value("activeSpeaker", false).toBool());
+    actActiveSpeaker_->setToolTip(QObject::tr(
         "Highlight the guest who speaks loudest. Uses the OBS guest sources and the "
         "VDO.Ninja highlight (solo video). Best effort."));
-    activeSpeakerCheck_->setVisible(false); // in the Guests menu
 
-    auto* audioButton = new QPushButton(QObject::tr("Guest audio..."), guestPage);
-    audioButton->setToolTip(QObject::tr("Set OBS volume, local mute and listen per guest."));
-    audioButton->setVisible(false); // in the More menu
-    connect(audioButton, &QPushButton::clicked, this, &DirectorDock::onOpenGuestAudio);
+    actGuestAudio_ = new QAction(QObject::tr("Guest audio..."), this);
+    actGuestAudio_->setIcon(DockIcons::icon(QStringLiteral("mic")));
+    actGuestAudio_->setToolTip(QObject::tr("Set OBS volume, Mute in OBS and Listen per guest."));
+    connect(actGuestAudio_, &QAction::triggered, this, &DirectorDock::onOpenGuestAudio);
+
+    // Settings and Room management live in the room bar overflow menu.
+    actSettings_ = new QAction(QObject::tr("Settings..."), this);
+    actSettings_->setIcon(DockIcons::icon(QStringLiteral("gear")));
+    actSettings_->setToolTip(QObject::tr("Change the vdo.ninja server URL. You can also pick it on the login panel."));
+    connect(actSettings_, &QAction::triggered, this, &DirectorDock::onOpenSettings);
+    actRoomManagement_ = new QAction(QObject::tr("Room management"), this);
+    actRoomManagement_->setIcon(DockIcons::icon(QStringLiteral("grid")));
+    actRoomManagement_->setCheckable(true);
+    actRoomManagement_->setToolTip(QObject::tr("Show or hide the room management page."));
+    connect(actRoomManagement_, &QAction::triggered, this, &DirectorDock::onToggleRoomManagement);
 
     // Per-guest local ISO recording: one .mkv file per guest.
     recorder_ = std::make_unique<GuestRecorder>();
@@ -334,13 +405,15 @@ void DirectorDock::setupGuestPage(QStackedWidget* bottomStack) {
             });
         }
     });
+    isoMenu->setTitle(QObject::tr("ISO recording"));
+    isoMenu->setIcon(DockIcons::icon(QStringLiteral("record")));
     isoButton->setMenu(isoMenu);
-    isoButton->setVisible(false); // its menu is a submenu of More
+    isoButton->setVisible(false); // its menu is a submenu of the overflow menu
 
-    auto* preflightButton = new QPushButton(QObject::tr("Check..."), guestPage);
-    preflightButton->setToolTip(QObject::tr("Check guests, room, Return Feed and OBS before you go live."));
-    preflightButton->setVisible(false); // in the More menu
-    connect(preflightButton, &QPushButton::clicked, this, [this]() {
+    actPreflight_ = new QAction(QObject::tr("Preflight check"), this);
+    actPreflight_->setIcon(DockIcons::icon(QStringLiteral("check-circle")));
+    actPreflight_->setToolTip(QObject::tr("Check guests, room, Return Feed and OBS before you go live."));
+    connect(actPreflight_, &QAction::triggered, this, [this]() {
         const QStringList issues = collectPreflightIssues();
         if (issues.isEmpty()) {
             QMessageBox::information(this, tr("Preflight check"), tr("All checks passed."));
@@ -358,6 +431,8 @@ void DirectorDock::setupGuestPage(QStackedWidget* bottomStack) {
     chatToGuestCheck_->setToolTip(QObject::tr("Send as a director chat overlay to the first selected guest. Off sends to everyone."));
     chatToGuestCheck_->setVisible(false); // in the Quick menu
     auto* chatSendButton = new QPushButton(QObject::tr("Send"), guestPage);
+    chatSendButton->setIcon(DockIcons::icon(QStringLiteral("send")));
+    chatSendButton->setToolTip(QObject::tr("Send the chat message."));
     showRow->addWidget(chatSendButton);
     connect(chatSendButton, &QPushButton::clicked, this, &DirectorDock::onSendChat);
     connect(chatEdit_, &QLineEdit::returnPressed, this, &DirectorDock::onSendChat);
@@ -402,37 +477,17 @@ void DirectorDock::setupGuestPage(QStackedWidget* bottomStack) {
     };
 
     // Guests: actions on the selected guests, add/remove all, mute all, active speaker.
-    auto* guestsButton = makeMenuButton(QObject::tr("Guests"), QObject::tr("Add, remove or mute guests."));
+    auto* guestsButton = makeMenuButton(QObject::tr("Guests"), QObject::tr("Put guests on air, take them off air, or mute them."));
     auto* guestsMenu = new QMenu(guestsButton);
-    auto addTrigger = [guestsMenu](const QString& text, QAbstractButton* button) {
-        QAction* action = guestsMenu->addAction(text);
-        action->setEnabled(button->isEnabled());
-        connect(action, &QAction::triggered, button, &QAbstractButton::click);
-        return action;
-    };
-    addTrigger(QObject::tr("Add selected"), addSel);
-    addTrigger(QObject::tr("Remove selected"), remSel);
-    addTrigger(QObject::tr("Mute selected"), muteSel);
+    guestsMenu->addAction(actAddSelected_);
+    guestsMenu->addAction(actRemoveSelected_);
+    guestsMenu->addAction(actMuteSelected_);
     guestsMenu->addSeparator();
-    addTrigger(QObject::tr("Add all"), addAllButton);
-    addTrigger(QObject::tr("Remove all"), removeAllButton);
+    guestsMenu->addAction(actAddAll_);
+    guestsMenu->addAction(actRemoveAll_);
     guestsMenu->addSeparator();
-    auto addCheck = [guestsMenu](const QString& text, QAbstractButton* button) {
-        QAction* action = guestsMenu->addAction(text);
-        action->setCheckable(true);
-        action->setChecked(button->isChecked());
-        connect(action, &QAction::toggled, button, &QAbstractButton::setChecked);
-        return action;
-    };
-    addCheck(QObject::tr("Mute all"), muteAll);
-    addCheck(QObject::tr("Active speaker"), activeSpeakerCheck_);
-    connect(guestsMenu, &QMenu::aboutToShow, this, [this, guestsMenu, muteAll]() {
-        for (QAction* a : guestsMenu->actions()) {
-            if (!a->isCheckable()) continue;
-            a->setChecked(a->text() == QObject::tr("Mute all") ? muteAll->isChecked()
-                                                                 : activeSpeakerCheck_ && activeSpeakerCheck_->isChecked());
-        }
-    });
+    guestsMenu->addAction(actMuteAll_);
+    guestsMenu->addAction(actActiveSpeaker_);
     guestsButton->setMenu(guestsMenu);
     viewRow->addWidget(guestsButton);
 
@@ -442,20 +497,6 @@ void DirectorDock::setupGuestPage(QStackedWidget* bottomStack) {
     connect(showMenu, &QMenu::aboutToShow, this,
             [this, showMenu]() {
         showMenu->clear();
-        auto save = [this, showMenu](const QString& title, const QString& prompt, const QString& group,
-                                     QComboBox* combo, const QString& defaultName) {
-            QAction* action = showMenu->addAction(title);
-            connect(action, &QAction::triggered, this, [this, prompt, group, combo, defaultName]() {
-                if (!combo) return;
-                bool ok = false;
-                const QString name = QInputDialog::getText(this, QObject::tr("Save"), prompt,
-                    QLineEdit::Normal, defaultName, &ok).trimmed();
-                if (!ok || name.isEmpty()) return;
-                combo->setCurrentText(name);
-                if (group == QStringLiteral("rundowns")) onSaveRundown();
-                else onSavePreset();
-            });
-        };
         auto load = [this, showMenu](const QString& title, QComboBox* combo, const QString& group) {
             QMenu* sub = showMenu->addMenu(title);
             if (!combo) return;
@@ -475,60 +516,47 @@ void DirectorDock::setupGuestPage(QStackedWidget* bottomStack) {
                 });
             }
         };
-        save(QObject::tr("Save show..."), QObject::tr("Show name:"), QStringLiteral("rundowns"),
-             rundownCombo_, rundownCombo_ ? rundownCombo_->currentText() : QString());
+        showMenu->addAction(actSaveShow_);
         load(QObject::tr("Load show"), rundownCombo_, QStringLiteral("rundowns"));
         showMenu->addSeparator();
-        save(QObject::tr("Save preset..."), QObject::tr("Preset name:"), QStringLiteral("presets"),
-             presetCombo_, presetCombo_ ? presetCombo_->currentText() : QString());
+        showMenu->addAction(actSavePreset_);
         load(QObject::tr("Load preset"), presetCombo_, QStringLiteral("presets"));
         showMenu->addSeparator();
-        QAction* autoLayout = showMenu->addAction(QObject::tr("Auto layout"));
-        autoLayout->setCheckable(true);
-        autoLayout->setChecked(autoLayoutCheck_ && autoLayoutCheck_->isChecked());
-        connect(autoLayout, &QAction::toggled, this, [this](bool c) {
-            if (autoLayoutCheck_) autoLayoutCheck_->setChecked(c);
-        });
-        QAction* undo = showMenu->addAction(QObject::tr("Undo remove"));
-        undo->setEnabled(undoButton_ && undoButton_->isEnabled());
-        connect(undo, &QAction::triggered, this, [this]() {
-            if (undoButton_ && undoButton_->isEnabled()) undoButton_->click();
-        });
+        showMenu->addAction(actAutoLayout_);
+        showMenu->addAction(actUndoRemove_);
     });
     showButton->setMenu(showMenu);
     viewRow->addWidget(showButton);
 
-    // More: details table, Director page, guest audio, preflight check, ISO.
-    auto* moreButton = makeMenuButton(QObject::tr("More"), QObject::tr("Extra options: details table, page, guest audio, checks and ISO."));
-    auto* moreMenu = new QMenu(moreButton);
-    connect(moreMenu, &QMenu::aboutToShow, this,
-            [this, moreMenu, preflightButton, isoButton]() {
-        moreMenu->clear();
-        auto check = [moreMenu](const QString& text, QCheckBox* box) {
-            if (!box) return;
-            QAction* action = moreMenu->addAction(text);
-            action->setCheckable(true);
-            action->setChecked(box->isChecked());
-            connect(action, &QAction::toggled, box, &QCheckBox::setChecked);
-        };
-        check(QObject::tr("Details table"), showTableCheck_);
-        check(QObject::tr("Hide Director page"), hidePageCheck_);
-        // Both checkboxes are member pointers; this lambda runs in the dock.
-        moreMenu->addSeparator();
-        QAction* audio = moreMenu->addAction(QObject::tr("Guest audio..."));
-        connect(audio, &QAction::triggered, this, &DirectorDock::onOpenGuestAudio);
-        QAction* checkNow = moreMenu->addAction(QObject::tr("Check..."));
-        connect(checkNow, &QAction::triggered, preflightButton, &QPushButton::click);
-        moreMenu->addSeparator();
-        if (isoButton && isoButton->menu()) moreMenu->addMenu(isoButton->menu());
+    // Room bar overflow menu: low-frequency controls in one place.
+    overflowMenu_ = new QMenu(overflowButton_ ? static_cast<QWidget*>(overflowButton_) : static_cast<QWidget*>(guestPage));
+    connect(overflowMenu_, &QMenu::aboutToShow, this,
+            [this, isoButton]() {
+        overflowMenu_->clear();
+        overflowMenu_->addAction(actSettings_);
+        overflowMenu_->addAction(actRoomManagement_);
+        if (isoButton && isoButton->menu()) overflowMenu_->addMenu(isoButton->menu());
+        overflowMenu_->addAction(actPreflight_);
+        overflowMenu_->addSeparator();
+        overflowMenu_->addAction(actDetailsTable_);
+        overflowMenu_->addAction(actHidePage_);
+        overflowMenu_->addSeparator();
+        overflowMenu_->addAction(actGuestAudio_);
     });
-    moreButton->setMenu(moreMenu);
-    viewRow->addWidget(moreButton);
+    if (overflowButton_) overflowButton_->setMenu(overflowMenu_);
 
     bannerLabel_ = new QLabel(guestPage);
     bannerLabel_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     showRow->addWidget(bannerLabel_, 1);
     guestPageLayout->addLayout(showRow);
+
+    // One banner/toast area for undo, reconnect and Poor connection notices.
+    bannerTimer_ = new QTimer(this);
+    bannerTimer_->setSingleShot(true);
+    connect(bannerTimer_, &QTimer::timeout, this, [this]() {
+        bannerText_.clear();
+        refreshBanner();
+    });
 
     chatLog_ = new QPlainTextEdit(guestPage);
     chatLog_->setReadOnly(true);
@@ -536,7 +564,7 @@ void DirectorDock::setupGuestPage(QStackedWidget* bottomStack) {
     chatLog_->setPlaceholderText(QObject::tr("Incoming chat and hand raises show here"));
     guestPageLayout->addWidget(chatLog_);
 
-    connect(activeSpeakerCheck_, &QCheckBox::toggled, this, [this](bool checked) {
+    connect(actActiveSpeaker_, &QAction::toggled, this, [this](bool checked) {
         QSettings("VDO.Ninja", "Studio").setValue("activeSpeaker", checked);
         if (checked) {
             if (speakerTimer_) speakerTimer_->start();
@@ -548,21 +576,6 @@ void DirectorDock::setupGuestPage(QStackedWidget* bottomStack) {
             highlightedSpeaker_.clear();
             clearSpeakerMeters();
             if (speakerTimer_) speakerTimer_->stop();
-        }
-    });
-    connect(saveRundown, &QPushButton::clicked, this, &DirectorDock::onSaveRundown);
-    connect(loadRundown, &QPushButton::clicked, this, &DirectorDock::onLoadRundown);
-    connect(savePreset, &QPushButton::clicked, this, &DirectorDock::onSavePreset);
-    connect(loadPreset, &QPushButton::clicked, this, &DirectorDock::onLoadPreset);
-    connect(addSel, &QPushButton::clicked, this, &DirectorDock::onAddSelected);
-    connect(remSel, &QPushButton::clicked, this, &DirectorDock::onRemoveSelected);
-    connect(muteSel, &QPushButton::clicked, this, &DirectorDock::onMuteSelected);
-    connect(muteAll, &QPushButton::toggled, this, &DirectorDock::onMuteAll);
-    connect(undoButton_, &QPushButton::clicked, this, [this]() {
-        if (!lastKickedId_.empty()) {
-            onUndoKick();
-        } else {
-            onUndoRemove();
         }
     });
     connect(talkbackButton_, &QPushButton::pressed, this, [this]() {
@@ -580,33 +593,19 @@ void DirectorDock::setupGuestPage(QStackedWidget* bottomStack) {
         updateFeedbackDetector();
         showBanner(QObject::tr("Talkback off"));
     });
-    // Hotkeys for selected guests. Ctrl+Z is undo remove.
-    auto* scAdd = new QShortcut(QKeySequence(tr("Ctrl+Shift+A")), this);
-    auto* scRem = new QShortcut(QKeySequence(tr("Ctrl+Shift+R")), this);
-    auto* scMute = new QShortcut(QKeySequence(tr("Ctrl+Shift+M")), this);
-    auto* scUndo = new QShortcut(QKeySequence(tr("Ctrl+Z")), this);
-    connect(scAdd, &QShortcut::activated, this, &DirectorDock::onAddSelected);
-    connect(scRem, &QShortcut::activated, this, &DirectorDock::onRemoveSelected);
-    connect(scMute, &QShortcut::activated, this, &DirectorDock::onMuteSelected);
-    connect(scUndo, &QShortcut::activated, this, [this]() {
-        if (!undoButton_ || !undoButton_->isEnabled()) return;
-        if (!lastKickedId_.empty()) {
-            onUndoKick();
-        } else {
-            onUndoRemove();
-        }
-    });
+    // Hotkeys live on the QActions themselves (Ctrl+Shift+A/R/M, Ctrl+Z), so
+    // the menus show them next to the action text.
     undoTimer_ = new QTimer(this);
     undoTimer_->setSingleShot(true);
     connect(undoTimer_, &QTimer::timeout, this, [this]() {
         lastRemovedId_.clear();
-        if (undoButton_) undoButton_->setEnabled(false);
+        if (actUndoRemove_) actUndoRemove_->setEnabled(false);
     });
     kickUndoTimer_ = new QTimer(this);
     kickUndoTimer_->setSingleShot(true);
     connect(kickUndoTimer_, &QTimer::timeout, this, [this]() {
         lastKickedId_.clear();
-        if (undoButton_) undoButton_->setEnabled(false);
+        if (actUndoRemove_) actUndoRemove_->setEnabled(false);
     });
     refreshShowCombos();
 
@@ -614,15 +613,13 @@ void DirectorDock::setupGuestPage(QStackedWidget* bottomStack) {
     speakerTimer_ = new QTimer(this);
     speakerTimer_->setInterval(300);
     connect(speakerTimer_, &QTimer::timeout, this, &DirectorDock::onSpeakerTick);
-    if (activeSpeakerCheck_ && activeSpeakerCheck_->isChecked()) {
+    if (actActiveSpeaker_ && actActiveSpeaker_->isChecked()) {
         speakerTimer_->start();
     }
+    updateSelectionActions();
 
     guestCountLabel_ = new QLabel(QObject::tr("No guests yet"), guestPage);
     viewRow->addWidget(guestCountLabel_);
-    alertLabel_ = new QLabel(guestPage);
-    alertLabel_->setStyleSheet(QStringLiteral("color: #d08000; font-weight: bold;"));
-    viewRow->addWidget(alertLabel_);
     viewRow->addStretch();
     guestPageLayout->addLayout(viewRow);
 
@@ -646,6 +643,9 @@ void DirectorDock::setupGuestPage(QStackedWidget* bottomStack) {
         guestCountLabel_->setText(count == 0 ? QObject::tr("No guests yet")
                                              : QObject::tr("%1 guest(s)").arg(count));
     });
+    connect(wall_, &GuestWall::selectionChanged, this, [this](const std::vector<std::string>& ids) {
+        applySelection(ids);
+    });
     connect(wall_, &GuestWall::muteRequested, this, [this](const std::string& id, bool mute) {
         if (vdoBridge_) vdoBridge_->sendMicCommand(id, mute ? "true" : "false");
     });
@@ -661,9 +661,9 @@ void DirectorDock::setupGuestPage(QStackedWidget* bottomStack) {
             lastRemovedId_ = id;
             lastKickedId_.clear();
             if (roomStateManager_) { auto g = roomStateManager_->getGuest(id); lastRemovedLabel_ = g ? g->label : id; }
-            if (undoButton_) undoButton_->setEnabled(true);
+            if (actUndoRemove_) actUndoRemove_->setEnabled(true);
             if (undoTimer_) undoTimer_->start(10000);
-            showBanner(QObject::tr("Removed %1 from output").arg(QString::fromStdString(lastRemovedLabel_)));
+            showBanner(QObject::tr("%1 is off air").arg(QString::fromStdString(lastRemovedLabel_)));
         }
     });
     connect(wall_, &GuestWall::kickRequested, this, [this](const std::string& id) {
@@ -680,9 +680,9 @@ void DirectorDock::setupGuestPage(QStackedWidget* bottomStack) {
         if (roomStateManager_) { auto g = roomStateManager_->getGuest(id); lastKickedLabel_ = g ? g->label : id; }
         if (kickUndoTimer_) {
             kickUndoTimer_->start(10000);
-            if (undoButton_) undoButton_->setEnabled(true);
+            if (actUndoRemove_) actUndoRemove_->setEnabled(true);
         }
-        showBanner(QObject::tr("Kicked %1").arg(QString::fromStdString(lastKickedLabel_)));
+        showBanner(QObject::tr("Kicked %1 from the room").arg(QString::fromStdString(lastKickedLabel_)));
     });
     connect(wall_, &GuestWall::slotChangeRequested, this, [this](const std::string& id, int slot) {
         if (vdoBridge_) vdoBridge_->sendSetSlotCommand(id, slot);
@@ -731,20 +731,33 @@ void DirectorDock::setupGuestPage(QStackedWidget* bottomStack) {
                 if (roomStateManager_) roomStateManager_->onGuestLabelChanged(id, label);
             });
 
-    // Layout preview thumbnails, like the layout buttons of the mixer.
-    layoutBar_ = new QWidget(guestPage);
-    auto* layoutRow = new QHBoxLayout(layoutBar_);
-    layoutRow->setContentsMargins(0, 0, 0, 0);
-    layoutRow->addWidget(new QLabel(QObject::tr("Layout:"), layoutBar_));
+    // Layout picker: a Layout button in the view row opens a popover with a
+    // 3 x 3 grid of layout previews (Auto plus layouts 1-8).
+    layoutButton_ = new QToolButton(guestPage);
+    layoutButton_->setText(QObject::tr("Layout: Auto"));
+    layoutButton_->setIcon(DockIcons::icon(QStringLiteral("grid")));
+    layoutButton_->setIconSize(QSize(16, 16));
+    layoutButton_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    layoutButton_->setPopupMode(QToolButton::InstantPopup);
+    layoutButton_->setToolTip(QObject::tr("Pick the output layout (Auto, or layout 1-8). The vdo.layout source shows it."));
+
+    auto* layoutMenu = new QMenu(layoutButton_);
+    layoutBar_ = new QWidget(layoutMenu);
+    auto* layoutGrid = new QGridLayout(layoutBar_);
+    layoutGrid->setContentsMargins(6, 6, 6, 6);
+    layoutGrid->setHorizontalSpacing(6);
+    layoutGrid->setVerticalSpacing(6);
     layoutGroup_ = new QButtonGroup(this);
     layoutGroup_->setExclusive(true);
-    auto addLayoutButton = [this, layoutRow](int index, const QString& tip) {
+    auto addLayoutButton = [this, layoutGrid](int index, const QString& tip) {
         auto* button = new QToolButton(layoutBar_);
         button->setCheckable(true);
         button->setToolTip(tip);
-        button->setIconSize(QSize(80, 45));
-        button->setFixedSize(88, 53);
-        QPixmap pixmap(80, 45);
+        button->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+        button->setText(index == 0 ? QObject::tr("Auto") : QString::number(index));
+        button->setIconSize(QSize(64, 36));
+        button->setFixedSize(76, 58);
+        QPixmap pixmap(64, 36);
         pixmap.fill(Qt::black);
         {
             QPainter painter(&pixmap);
@@ -755,7 +768,7 @@ void DirectorDock::setupGuestPage(QStackedWidget* bottomStack) {
                 const auto& layouts = vdoUrl::defaultLayouts();
                 if (index - 1 < static_cast<int>(layouts.size())) {
                     for (const auto& e : layouts[static_cast<size_t>(index - 1)]) {
-                        painter.fillRect(QRectF(e.x * 0.8, e.y * 0.45, e.w * 0.8, e.h * 0.45),
+                        painter.fillRect(QRectF(e.x * 0.64, e.y * 0.36, e.w * 0.64, e.h * 0.36),
                                          layoutSlotColor(e.slot));
                     }
                 }
@@ -763,7 +776,7 @@ void DirectorDock::setupGuestPage(QStackedWidget* bottomStack) {
         }
         button->setIcon(QIcon(pixmap));
         layoutGroup_->addButton(button, index);
-        layoutRow->addWidget(button);
+        layoutGrid->addWidget(button, index / 3, index % 3);
         return button;
     };
     addLayoutButton(0, QObject::tr("Automatic layout (clear layout)"))->setChecked(true);
@@ -774,22 +787,25 @@ void DirectorDock::setupGuestPage(QStackedWidget* bottomStack) {
     addLayoutButton(6, QObject::tr("Layout 6: picture in picture"));
     addLayoutButton(7, QObject::tr("Layout 7: 2 x 2 grid"));
     addLayoutButton(8, QObject::tr("Layout 8: one big guest, three small"));
-    layoutRow->addStretch();
+    auto* layoutAction = new QWidgetAction(layoutMenu);
+    layoutAction->setDefaultWidget(layoutBar_);
+    layoutMenu->addAction(layoutAction);
+    layoutButton_->setMenu(layoutMenu);
     layoutBar_->setEnabled(false);
-    connect(layoutGroup_, &QButtonGroup::idClicked, this, [this](int index) {
+    layoutButton_->setEnabled(false);
+    // Put the Layout button in the view row, before the stretch.
+    viewRow->insertWidget(viewRow->count() - 1, layoutButton_);
+    connect(layoutGroup_, &QButtonGroup::idClicked, this, [this, layoutMenu](int index) {
         if (vdoBridge_ && vdoBridge_->isDirectorActive()) {
             vdoBridge_->sendLayoutCommand(index);
         }
+        layoutMenu->close();
     });
-    // A scroll area keeps the row of thumbnails from widening the dock.
-    auto* layoutScroll = new QScrollArea(guestPage);
-    layoutScroll->setWidget(layoutBar_);
-    layoutScroll->setWidgetResizable(true);
-    layoutScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-    layoutScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    layoutScroll->setFrameShape(QFrame::NoFrame);
-    layoutScroll->setFixedHeight(74);
-    guestPageLayout->addWidget(layoutScroll);
+    // Keep the button text in step with the checked preview.
+    connect(layoutGroup_, &QButtonGroup::buttonToggled, this, [this](QAbstractButton* button, bool checked) {
+        if (!checked || !button || !layoutButton_) return;
+        layoutButton_->setText(QObject::tr("Layout: %1").arg(button->text()));
+    });
 
     preview_ = new DirectorPreview(guestPage);
 
@@ -809,9 +825,6 @@ void DirectorDock::setupGuestPage(QStackedWidget* bottomStack) {
     connect(showVideoCheck_, &QCheckBox::toggled, this, [this](bool checked) {
         QSettings("VDO.Ninja", "Studio").setValue("showVideo", checked);
         updatePreview();
-    });
-    connect(showTableCheck_, &QCheckBox::toggled, this, [this](bool checked) {
-        guestTable->setVisible(checked);
     });
 
     bottomStack->addWidget(guestPage);
@@ -892,116 +905,190 @@ DirectorDock::~DirectorDock() {
 }
 
 void DirectorDock::setupRoomBar() {
-    // Create the container first and parent every widget to it.
-    // The constructor adds roomNameEdit->parentWidget() to the page,
-    // so the container must be the real parent or the bar never shows.
-    auto* roomContainer = new QWidget(this);
-    auto* roomLayout = new QHBoxLayout();
+    // The room bar has four named zones (Room, Output, Share, Feed) and one
+    // trailing overflow button. Widgets are parented to roomBar_; the zone
+    // frames hold only the layouts.
+    roomBar_ = new QWidget(this);
+    auto* barLayout = new QHBoxLayout(roomBar_);
+    barLayout->setContentsMargins(0, 0, 0, 0);
+    barLayout->setSpacing(10);
 
-    roomNameEdit = new QLineEdit(roomContainer);
+    auto makeZone = [this, barLayout](const QString& title) {
+        auto* zone = new QFrame(roomBar_);
+        zone->setObjectName(QStringLiteral("roomBarZone"));
+        zone->setStyleSheet(QStringLiteral(
+            "QFrame#roomBarZone { border: 1px solid #3a3a3a; border-radius: 4px; }"));
+        auto* zoneLayout = new QVBoxLayout(zone);
+        zoneLayout->setContentsMargins(6, 2, 6, 4);
+        zoneLayout->setSpacing(2);
+        auto* cap = new QLabel(title, zone);
+        cap->setStyleSheet(QStringLiteral("color: #9a9a9a; font-size: 10px; font-weight: bold;"));
+        zoneLayout->addWidget(cap);
+        auto* row = new QHBoxLayout();
+        row->setContentsMargins(0, 0, 0, 0);
+        row->setSpacing(4);
+        zoneLayout->addLayout(row);
+        barLayout->addWidget(zone);
+        return row;
+    };
+
+    QSettings settings("VDO.Ninja", "Studio");
+
+    // --- Room zone: name, password, primary Start/Stop button ---
+    auto* roomRow = makeZone(QObject::tr("Room"));
+
+    roomNameEdit = new QLineEdit(roomBar_);
     roomNameEdit->setPlaceholderText(QObject::tr("Room name"));
-    roomLayout->addWidget(roomNameEdit);
+    roomNameEdit->setMinimumWidth(120);
+    roomRow->addWidget(roomNameEdit);
 
-    roomPasswordEdit = new QLineEdit(roomContainer);
+    auto* passwordToggle = new QCheckBox(QObject::tr("Password"), roomBar_);
+    passwordToggle->setToolTip(QObject::tr("Protect the room with a password."));
+    connect(passwordToggle, &QCheckBox::toggled, this, [this](bool checked) {
+        roomPasswordEdit->setVisible(checked);
+    });
+    roomRow->addWidget(passwordToggle);
+
+    roomPasswordEdit = new QLineEdit(roomBar_);
     roomPasswordEdit->setPlaceholderText(QObject::tr("Password (if protected)"));
     roomPasswordEdit->setEchoMode(QLineEdit::Password);
     roomPasswordEdit->setVisible(false);
-    roomLayout->addWidget(roomPasswordEdit);
+    roomRow->addWidget(roomPasswordEdit);
 
-    // Password toggle checkbox
-    auto* passwordToggle = new QCheckBox(QObject::tr("Password protected"), roomContainer);
-    connect(passwordToggle, &QCheckBox::toggled, [this](bool checked) {
-        roomPasswordEdit->setVisible(checked);
+    // One primary button: Start Room when stopped, Stop Room when running.
+    startButton = new QPushButton(QObject::tr("Start Room"), roomBar_);
+    startButton->setStyleSheet(QString::fromLatin1(kPrimaryButtonStyle));
+    startButton->setToolTip(QObject::tr("Start the room."));
+    connect(startButton, &QPushButton::clicked, this, [this]() {
+        if (roomRunning_) {
+            if (QMessageBox::question(this, QObject::tr("Stop room"),
+                    QObject::tr("Stop the room and disconnect all guests?"),
+                    QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes) {
+                onDisconnect();
+            }
+        } else {
+            onStartRoom();
+        }
     });
-    roomLayout->addWidget(passwordToggle);
+    roomRow->addWidget(startButton);
 
-    startButton = new QPushButton(QObject::tr("Start Room"), roomContainer);
-    connect(startButton, &QPushButton::clicked, this, &DirectorDock::onStartRoom);
-    roomLayout->addWidget(startButton);
+    // --- Output zone: scene, bitrate, auto-add ---
+    auto* outputRow = makeZone(QObject::tr("Output"));
 
-    disconnectButton = new QPushButton(QObject::tr("Disconnect"), roomContainer);
-    disconnectButton->setEnabled(false);
-    connect(disconnectButton, &QPushButton::clicked, this, &DirectorDock::onDisconnect);
-    roomLayout->addWidget(disconnectButton);
+    auto* sceneIcon = new QLabel(roomBar_);
+    sceneIcon->setPixmap(DockIcons::pixmap(QStringLiteral("layers"), 16));
+    sceneIcon->setToolTip(QObject::tr("Output scene"));
+    outputRow->addWidget(sceneIcon);
+
+    auto* sceneLabel = new QLabel(QObject::tr("Scene"), roomBar_);
+    sceneLabel->setToolTip(QObject::tr("Output scene"));
+    outputRow->addWidget(sceneLabel);
+
+    sceneSelectorSpin = new QSpinBox(roomBar_);
+    sceneSelectorSpin->setObjectName("sceneSelectorSpin");
+    sceneSelectorSpin->setRange(1, 8);
+    sceneSelectorSpin->setValue(1);
+    sceneSelectorSpin->setToolTip(QObject::tr("VDO.Ninja scene (1-8) that is the output. Guests you put on air go into this scene. The vdo.output source shows the same scene."));
+    connect(sceneSelectorSpin, QOverload<int>::of(&QSpinBox::valueChanged), this, &DirectorDock::onSceneSelectorChanged);
+    outputRow->addWidget(sceneSelectorSpin);
+
+    setupBitrateBar();
+    if (bitrateBar) {
+        outputRow->addWidget(bitrateBar);
+    }
+
+    autoAddToOutputCheck_ = new QCheckBox(QObject::tr("Auto-add new guests"), roomBar_);
+    autoAddToOutputCheck_->setToolTip(QObject::tr("When a guest joins the room, put them on air automatically."));
+    autoAddToOutputCheck_->setObjectName("autoAddToOutputCheck");
+    autoAddToOutputCheck_->setChecked(settings.value("autoAddToOutput", false).toBool());
+    connect(autoAddToOutputCheck_, &QCheckBox::toggled, this, [](bool checked) {
+        QSettings("VDO.Ninja", "Studio").setValue("autoAddToOutput", checked);
+    });
+    outputRow->addWidget(autoAddToOutputCheck_);
+
+    // --- Share zone: Invite menu button ---
+    auto* shareRow = makeZone(QObject::tr("Share"));
 
     // The main button copies a guest invite. The arrow opens the other link types.
-    copyInviteButton = new QToolButton(roomContainer);
-    copyInviteButton->setText(QObject::tr("Copy Invite"));
-    copyInviteButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    copyInviteButton = new QToolButton(roomBar_);
+    copyInviteButton->setText(QObject::tr("Invite"));
+    copyInviteButton->setIcon(DockIcons::icon(QStringLiteral("user-plus")));
+    copyInviteButton->setIconSize(QSize(16, 16));
+    copyInviteButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     copyInviteButton->setPopupMode(QToolButton::MenuButtonPopup);
     copyInviteButton->setToolTip(QObject::tr("Copy a guest invite link for this room."));
     connect(copyInviteButton, &QToolButton::clicked, this, &DirectorDock::onCopyInvite);
 
     auto* inviteMenu = new QMenu(copyInviteButton);
     QAction* guestAction = inviteMenu->addAction(QObject::tr("Guest invite"));
+    guestAction->setIcon(DockIcons::icon(QStringLiteral("user-plus")));
     connect(guestAction, &QAction::triggered, this, &DirectorDock::onCopyInvite);
     QAction* namedGuestAction = inviteMenu->addAction(QObject::tr("Guest invite with a name..."));
+    namedGuestAction->setIcon(DockIcons::icon(QStringLiteral("pencil")));
     connect(namedGuestAction, &QAction::triggered, this, &DirectorDock::onCopyInviteWithName);
     QAction* idGuestAction = inviteMenu->addAction(QObject::tr("Guest invite with a stream ID..."));
+    idGuestAction->setIcon(DockIcons::icon(QStringLiteral("hash")));
     connect(idGuestAction, &QAction::triggered, this, &DirectorDock::onCopyInviteWithId);
     inviteMenu->addSeparator();
     QAction* coDirectorAction = inviteMenu->addAction(QObject::tr("Co-director link"));
+    coDirectorAction->setIcon(DockIcons::icon(QStringLiteral("link")));
     connect(coDirectorAction, &QAction::triggered, this, &DirectorDock::onCopyCoDirectorLink);
     copyInviteButton->setMenu(inviteMenu);
 
-    roomLayout->addWidget(copyInviteButton);
+    shareRow->addWidget(copyInviteButton);
 
-    settingsButton = new QPushButton(QObject::tr("Settings"), roomContainer);
-    connect(settingsButton, &QPushButton::clicked, this, &DirectorDock::onOpenSettings);
-    roomLayout->addWidget(settingsButton);
+    // --- Feed zone: Return feed toggle and Talkback ---
+    auto* feedRow = makeZone(QObject::tr("Feed"));
 
-    roomMgmtToggleButton = new QPushButton(QObject::tr("Room Management"), roomContainer);
-    connect(roomMgmtToggleButton, &QPushButton::clicked, this, &DirectorDock::onToggleRoomManagement);
-    roomLayout->addWidget(roomMgmtToggleButton);
-
-    // Scene selector for output scene membership (VDO scenes 1-8)
-    auto* sceneLabel = new QLabel(QObject::tr("Output scene:"), roomContainer);
-    roomLayout->addWidget(sceneLabel);
-
-    sceneSelectorSpin = new QSpinBox(roomContainer);
-    sceneSelectorSpin->setObjectName("sceneSelectorSpin");
-    sceneSelectorSpin->setRange(1, 8);
-    sceneSelectorSpin->setValue(1);
-    sceneSelectorSpin->setToolTip(QObject::tr("VDO.Ninja scene (1-8) that is the output. Guests you add go into this scene. The vdo.output source shows the same scene."));
-    connect(sceneSelectorSpin, QOverload<int>::of(&QSpinBox::valueChanged), this, &DirectorDock::onSceneSelectorChanged);
-
-    // Auto-add new guests to the output scene when they join.
-    autoAddToOutputCheck_ = new QCheckBox(QObject::tr("Auto-add to output"), roomContainer);
-    autoAddToOutputCheck_->setToolTip(QObject::tr("When a guest joins the room, add them to the output scene automatically."));
-    autoAddToOutputCheck_->setObjectName("autoAddToOutputCheck");
-    QSettings settings("VDO.Ninja", "Studio");
-    autoAddToOutputCheck_->setChecked(settings.value("autoAddToOutput", false).toBool());
-    connect(autoAddToOutputCheck_, &QCheckBox::toggled, [this](bool checked) {
-        QSettings("VDO.Ninja", "Studio").setValue("autoAddToOutput", checked);
-    });
-    roomLayout->addWidget(autoAddToOutputCheck_);
-
-    // Return Feed toggle: routes OBS Program to guests via virtual audio
-    returnFeedCheck_ = new QCheckBox(QObject::tr("Return Feed"), roomContainer);
+    returnFeedCheck_ = new QCheckBox(QObject::tr("Return feed"), roomBar_);
     returnFeedCheck_->setToolTip(QObject::tr("When enabled, sends OBS program audio to all guests. Use headphones to prevent feedback."));
     returnFeedCheck_->setObjectName("returnFeedCheck");
     returnFeedCheck_->setChecked(settings.value("returnFeedEnabled", false).toBool());
-    connect(returnFeedCheck_, &QCheckBox::toggled, [this](bool checked) {
+    returnFeedCheck_->setStyleSheet(QStringLiteral(
+        "QCheckBox { font-weight: bold; padding: 3px 8px; border: 1px solid #555; border-radius: 3px; }"
+        "QCheckBox:checked { background-color: #1f6f3f; border-color: #2ea043; }"));
+    connect(returnFeedCheck_, &QCheckBox::toggled, this, [this](bool checked) {
         if (vdoBridge_) vdoBridge_->setReturnFeedEnabled(checked);
         QSettings("VDO.Ninja", "Studio").setValue("returnFeedEnabled", checked);
         updateFeedbackDetector();
     });
-    roomLayout->addWidget(returnFeedCheck_);
-    roomLayout->addWidget(sceneSelectorSpin);
+    auto* returnFeedIcon = new QLabel(roomBar_);
+    returnFeedIcon->setPixmap(DockIcons::pixmap(QStringLiteral("headphones"), 16));
+    returnFeedIcon->setToolTip(QObject::tr("Send OBS program audio to all guests"));
+    feedRow->addWidget(returnFeedIcon);
+    feedRow->addWidget(returnFeedCheck_);
 
-    // Add stretch to push things left
-    roomLayout->addStretch();
+    talkbackButton_ = new QPushButton(QObject::tr("Talkback"), roomBar_);
+    talkbackButton_->setIcon(DockIcons::icon(QStringLiteral("talkback")));
+    talkbackButton_->setToolTip(QObject::tr("Hold to send program audio to all guests. Release restores the prior Return feed state. The API has no per-guest talkback."));
+    feedRow->addWidget(talkbackButton_);
 
-    // Set the room bar layout on its container widget.
-    roomContainer->setLayout(roomLayout);
+    // --- Trailing overflow button; the menu is filled in setupGuestPage ---
+    barLayout->addStretch();
+
+    overflowButton_ = new QToolButton(roomBar_);
+    overflowButton_->setIcon(DockIcons::icon(QStringLiteral("ellipsis")));
+    overflowButton_->setIconSize(QSize(16, 16));
+    overflowButton_->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    overflowButton_->setPopupMode(QToolButton::InstantPopup);
+    overflowButton_->setToolTip(QObject::tr("More options"));
+    overflowButton_->setAccessibleName(QObject::tr("More options"));
+    barLayout->addWidget(overflowButton_);
 }
 
 void DirectorDock::setupBitrateBar() {
     bitrateBar = new QWidget(this);
     auto* layout = new QHBoxLayout(bitrateBar);
     layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(4);
 
-    auto* label = new QLabel(QObject::tr("Room video bitrate:"), bitrateBar);
+    auto* gaugeIcon = new QLabel(bitrateBar);
+    gaugeIcon->setPixmap(DockIcons::pixmap(QStringLiteral("gauge"), 16));
+    gaugeIcon->setToolTip(QObject::tr("Room video bitrate"));
+    layout->addWidget(gaugeIcon);
+
+    auto* label = new QLabel(QObject::tr("Bitrate"), bitrateBar);
+    label->setToolTip(QObject::tr("Limit for the video bitrate of every incoming guest stream. VDO.Ninja applies this to the whole room, not to one guest."));
     layout->addWidget(label);
 
     roomBitrateSpin = new QSpinBox(bitrateBar);
@@ -1020,8 +1107,6 @@ void DirectorDock::setupBitrateBar() {
     connect(bitrateApplyButton, &QPushButton::clicked, this, &DirectorDock::onApplyRoomBitrate);
     layout->addWidget(bitrateApplyButton);
 
-    layout->addStretch();
-
     // The command needs a running room.
     bitrateBar->setEnabled(false);
 }
@@ -1035,21 +1120,33 @@ void DirectorDock::onApplyRoomBitrate() {
 }
 
 void DirectorDock::setupGuestTable() {
-    guestTable = new QTableWidget(0, 9, this);
+    // Read-only details table. It has no action widgets: actions live on the
+    // tile overlay and in the Guests menu, and this table shares their selection.
+    guestTable = new QTableWidget(0, 6, this);
     guestTable->setHorizontalHeaderLabels({
         QObject::tr("Name"),
         QObject::tr("Tally"),
-        QObject::tr("Mute"),
-        QObject::tr("Blind"),
         QObject::tr("Slot"),
         QObject::tr("Bitrate"),
         QObject::tr("Resolution"),
-        QObject::tr("Health"),
-        QObject::tr("Kick")
+        QObject::tr("Health")
     });
     guestTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
     guestTable->setSelectionBehavior(QAbstractItemView::SelectRows);
     guestTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    connect(guestTable, &QTableWidget::itemSelectionChanged, this, [this]() {
+        std::vector<std::string> ids;
+        for (const auto& range : guestTable->selectedRanges()) {
+            for (int r = range.topRow(); r <= range.bottomRow(); ++r) {
+                auto* item = guestTable->item(r, 0);
+                if (item) ids.push_back(item->data(Qt::UserRole).toString().toStdString());
+            }
+        }
+        selectedGuestIds_.clear();
+        selectedGuestIds_.insert(ids.begin(), ids.end());
+        if (wall_) wall_->setSelectedIds(ids);
+        updateSelectionActions();
+    });
 }
 
 void DirectorDock::setupRoomManagement() {
@@ -1075,10 +1172,6 @@ void DirectorDock::setupRoomManagement() {
     layout->addWidget(roomTable);
 
     auto* buttonRow = new QHBoxLayout();
-    auto* createBtn = new QPushButton(QObject::tr("Create Room"), roomManagementPanel);
-    connect(createBtn, &QPushButton::clicked, this, &DirectorDock::onCreateRoom);
-    buttonRow->addWidget(createBtn);
-
     auto* backBtn = new QPushButton(QObject::tr("Back to Guests"), roomManagementPanel);
     connect(backBtn, &QPushButton::clicked, [this]() {
         if (bottomStack) bottomStack->setCurrentIndex(0);
@@ -1101,6 +1194,8 @@ void DirectorDock::refreshRoomTable() {
         roomTable->setItem(row, 0, new QTableWidgetItem(name));
         roomTable->setItem(row, 1, new QTableWidgetItem(QObject::tr("Active")));
         auto* termBtn = new QPushButton(QObject::tr("Terminate"), roomTable);
+        termBtn->setStyleSheet(QString::fromLatin1(kDangerButtonStyle));
+        termBtn->setToolTip(QObject::tr("Stop the room and remove all guests. Asks for confirmation."));
         connect(termBtn, &QPushButton::clicked, this, &DirectorDock::onTerminateRoom);
         roomTable->setCellWidget(row, 2, termBtn);
     }
@@ -1118,6 +1213,31 @@ void DirectorDock::setRoomStarted(bool started) {
     if (fullUIContainer) {
         fullUIContainer->setVisible(started);
     }
+    updateRoomControls();
+}
+
+void DirectorDock::updateRoomControls() {
+    // Room controls: stop when not running, enable when the room runs
+    // (disabled controls are shown grey, not hidden).
+    if (startButton) {
+        if (roomRunning_) {
+            startButton->setText(QObject::tr("Stop Room"));
+            startButton->setIcon(DockIcons::icon(QStringLiteral("stop"), 16, kOnColorIcon));
+            startButton->setStyleSheet(QString::fromLatin1(kDangerButtonStyle));
+            startButton->setToolTip(QObject::tr("Stop the room and disconnect all guests. Asks for confirmation."));
+        } else {
+            startButton->setText(QObject::tr("Start Room"));
+            startButton->setIcon(DockIcons::icon(QStringLiteral("play"), 16, kOnColorIcon));
+            startButton->setStyleSheet(QString::fromLatin1(kPrimaryButtonStyle));
+            startButton->setToolTip(QObject::tr("Start the room."));
+        }
+        startButton->setEnabled(true);
+    }
+    if (roomNameEdit) roomNameEdit->setEnabled(!roomRunning_);
+    if (roomPasswordEdit) roomPasswordEdit->setEnabled(!roomRunning_);
+    if (bitrateBar) bitrateBar->setEnabled(roomRunning_);
+    if (layoutBar_) layoutBar_->setEnabled(roomRunning_);
+    if (layoutButton_) layoutButton_->setEnabled(roomRunning_);
 }
 
 void DirectorDock::onConnect() {
@@ -1182,12 +1302,8 @@ void DirectorDock::onStartRoom() {
 
         if (vdoBridge_->startDirector(config)) {
             roomStarted = true;
-            disconnectButton->setEnabled(true);
-            startButton->setEnabled(false);
-            roomNameEdit->setEnabled(false);
-            roomPasswordEdit->setEnabled(false);
-            if (bitrateBar) bitrateBar->setEnabled(true);
-            if (layoutBar_) layoutBar_->setEnabled(true);
+            roomRunning_ = true;
+            updateRoomControls();
             updatePreview();
             refreshRoomTable();
             refreshTallies();
@@ -1200,10 +1316,11 @@ void DirectorDock::onStartRoom() {
 
 void DirectorDock::onDisconnect() {
     roomStarted = false;
-    disconnectButton->setEnabled(false);
-    startButton->setEnabled(true);
-    roomNameEdit->setEnabled(true);
-    roomPasswordEdit->setEnabled(true);
+    roomRunning_ = false;
+    updateRoomControls();
+    // Return to the guest page.
+    if (bottomStack) bottomStack->setCurrentIndex(0);
+    if (actRoomManagement_) actRoomManagement_->setChecked(false);
 
     // Stop the director bridge
     if (preview_) {
@@ -1218,27 +1335,9 @@ void DirectorDock::onDisconnect() {
     }
 
     // The bitrate and layout commands need a running room.
-    if (bitrateBar) bitrateBar->setEnabled(false);
-    if (layoutBar_) layoutBar_->setEnabled(false);
     if (layoutGroup_ && layoutGroup_->button(0)) layoutGroup_->button(0)->setChecked(true);
 
-    // Stop every ISO recording so the files are finalized before the room goes.
-    stopAllIso();
-    updateFeedbackDetector();
-    // Drop stale guest rows so the next room starts clean.
-    guests.clear();
-    onAirIds_.clear();
-    lastRemovedId_.clear();
-    guestTally_.clear();
-    lastHealth_.clear();
-    clearSpeakerMeters();
-    highlightedSpeaker_.clear();
-    if (chatLog_) chatLog_->clear();
-    if (undoTimer_) undoTimer_->stop();
-    if (undoButton_) undoButton_->setEnabled(false);
-    if (guestTable) guestTable->setRowCount(0);
-    showBanner(QString());
-    updateLiveAlerts();
+    clearGuestSession();
 
     refreshRoomTable();
 
@@ -1280,8 +1379,8 @@ void DirectorDock::loadSettings() {
     if (autoAddToOutputCheck_) {
         autoAddToOutputCheck_->setChecked(settings.value("autoAddToOutput", false).toBool());
     }
-    if (hidePageCheck_) {
-        hidePageCheck_->setChecked(settings.value("hideDirectorPage", true).toBool());
+    if (actHidePage_) {
+        actHidePage_->setChecked(settings.value("hideDirectorPage", true).toBool());
     }
 }
 
@@ -1306,9 +1405,11 @@ void DirectorDock::saveSettings() {
 }
 
 void DirectorDock::onOpenSettings() {
-    // Ask for a vdo.ninja URL and store it.
+    // Ask for a vdo.ninja URL and store it. The current URL is filled in.
+    QSettings current("VDO.Ninja", "Studio");
+    const QString currentUrl = current.value("serverUrl", "https://vdo.ninja").toString();
     bool ok = false;
-    QString text = QInputDialog::getText(this, tr("Settings"), tr("vdo.ninja URL:"), QLineEdit::Normal, QString(), &ok);
+    QString text = QInputDialog::getText(this, tr("Settings"), tr("vdo.ninja URL:"), QLineEdit::Normal, currentUrl, &ok);
     if (ok && !text.isEmpty()) {
         QSettings settings("VDO.Ninja", "Studio");
         settings.setValue("serverUrl", text);
@@ -1326,49 +1427,41 @@ void DirectorDock::onOpenSettings() {
 void DirectorDock::onToggleRoomManagement() {
     if (!bottomStack) return;
     int idx = bottomStack->currentIndex();
-    bottomStack->setCurrentIndex(idx == 0 ? 1 : 0);
-    if (roomMgmtToggleButton) {
-        roomMgmtToggleButton->setText(bottomStack->currentIndex() == 1
-            ? QObject::tr("Back to Guests") : QObject::tr("Room Management"));
+    const int next = idx == 0 ? 1 : 0;
+    bottomStack->setCurrentIndex(next);
+    if (actRoomManagement_) {
+        const bool on = next == 1;
+        if (actRoomManagement_->isChecked() != on) {
+            QSignalBlocker block(actRoomManagement_);
+            actRoomManagement_->setChecked(on);
+        }
     }
 }
 
 void DirectorDock::onTerminateRoom() {
+    // Destructive: ask first.
+    if (QMessageBox::question(this, QObject::tr("Terminate room"),
+            QObject::tr("Terminate the room and remove all guests?"),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {
+        return;
+    }
     // Terminate the active room: stop the bridge and clear the room.
     if (vdoBridge_ && vdoBridge_->isDirectorActive()) {
         vdoBridge_->stopDirector();
     }
-    updateFeedbackDetector();
-    stopAllIso();
-    guests.clear();
-    onAirIds_.clear();
-    lastRemovedId_.clear();
-    guestTally_.clear();
-    lastHealth_.clear();
-    clearSpeakerMeters();
-    highlightedSpeaker_.clear();
-    if (chatLog_) chatLog_->clear();
-    if (undoTimer_) undoTimer_->stop();
-    if (undoButton_) undoButton_->setEnabled(false);
-    if (guestTable) guestTable->setRowCount(0);
-    if (bitrateBar) bitrateBar->setEnabled(false);
-    if (layoutBar_) layoutBar_->setEnabled(false);
+    clearGuestSession();
     if (layoutGroup_ && layoutGroup_->button(0)) layoutGroup_->button(0)->setChecked(true);
+    if (bottomStack) bottomStack->setCurrentIndex(0);
+    if (actRoomManagement_) {
+        QSignalBlocker block(actRoomManagement_);
+        actRoomManagement_->setChecked(false);
+    }
     showBanner(QString());
     updateLiveAlerts();
     refreshRoomTable();
+    roomRunning_ = false;
     setRoomStarted(false);
     roomStarted = false;
-    disconnectButton->setEnabled(false);
-    startButton->setEnabled(true);
-    roomNameEdit->setEnabled(true);
-    roomPasswordEdit->setEnabled(true);
-}
-
-void DirectorDock::onCreateRoom() {
-    // Switch back to guests view and focus room name
-    if (bottomStack) bottomStack->setCurrentIndex(0);
-    if (roomNameEdit) roomNameEdit->setFocus();
 }
 
 void DirectorDock::onSceneSelectorChanged(int scene) {
@@ -1385,7 +1478,7 @@ void DirectorDock::onGuestOnAirToggled(const std::string& streamId, bool onAir) 
 void DirectorDock::copyInviteLink(const QString& name, const QString& pushId) {
     // Build a guest (participant) link for the current room and copy it.
     if (!roomNameEdit || roomNameEdit->text().trimmed().isEmpty()) {
-        QMessageBox::warning(this, tr("Copy Invite"),
+        QMessageBox::warning(this, tr("Invite"),
                              tr("Enter a room name first."));
         return;
     }
@@ -1475,81 +1568,36 @@ void DirectorDock::addGuestRow(const VdoGuestSourceData& data) {
     guestTable->setItem(row, 0, nameItem);
 
     // Tally column
-    auto* tallyItem = new QTableWidgetItem(data.tally == 1 ? QObject::tr("Green") :
-                                          data.tally == 2 ? QObject::tr("Red") : QObject::tr("Off"));
+    auto* tallyItem = new QTableWidgetItem(data.tally == 2 ? QObject::tr("On air") :
+                                          data.tally == 1 ? QObject::tr("Preview") : QObject::tr("Off air"));
     tallyItem->setTextAlignment(Qt::AlignCenter);
     guestTable->setItem(row, 1, tallyItem);
 
-    // Mute column
-    auto* muteBtn = new QPushButton(data.mute ? QObject::tr("Unmute") : QObject::tr("Mute"), this);
-    connect(muteBtn, &QPushButton::clicked, [this, data, muteBtn]() {
-        // Text "Mute" means the guest is audible, so the click mutes it.
-        bool willMute = (muteBtn->text() == QObject::tr("Mute"));
-        if (vdoBridge_) {
-            vdoBridge_->sendMicCommand(data.streamId, willMute ? "true" : "false");
-        }
-        muteBtn->setText(willMute ? QObject::tr("Unmute") : QObject::tr("Mute"));
-    });
-    guestTable->setCellWidget(row, 2, muteBtn);
-
-    // Blind column
-    auto* blindBtn = new QPushButton(data.blind ? QObject::tr("Unblind") : QObject::tr("Blind"), this);
-    connect(blindBtn, &QPushButton::clicked, [this, data, blindBtn]() {
-        // Text "Blind" means the guest camera is on, so the click turns it off.
-        bool willBlind = (blindBtn->text() == QObject::tr("Blind"));
-        if (vdoBridge_) {
-            vdoBridge_->sendCameraCommand(data.streamId, willBlind);
-        }
-        blindBtn->setText(willBlind ? QObject::tr("Unblind") : QObject::tr("Blind"));
-    });
-    guestTable->setCellWidget(row, 3, blindBtn);
-
-    // Slot column: sets/clears a layout slot (0 = no slot). Click toggles between No slot and Slot 1.
-    auto* slotBtn = new QPushButton(QObject::tr("No slot"), this);
-    connect(slotBtn, &QPushButton::clicked, [this, data, slotBtn]() {
-        if (!vdoBridge_) return;
-        // Toggle based on the current button label, not shared state.
-        bool toSlot = (slotBtn->text() == QObject::tr("No slot"));
-        int newSlot = toSlot ? 1 : 0;
-        vdoBridge_->sendSetSlotCommand(data.streamId, newSlot);
-        slotBtn->setText(newSlot > 0 ? QObject::tr("Slot %1").arg(newSlot) : QObject::tr("No slot"));
-    });
-    guestTable->setCellWidget(row, 4, slotBtn);
+    // Slot column (read-only). Guests change slot from the tile slot chip.
+    int slot = 0;
+    if (roomStateManager_) {
+        auto info = roomStateManager_->getGuest(data.streamId);
+        if (info) slot = info->slot;
+    }
+    auto* slotItem = new QTableWidgetItem(slot > 0 ? QObject::tr("Slot %1").arg(slot)
+                                                   : QObject::tr("No slot"));
+    slotItem->setTextAlignment(Qt::AlignCenter);
+    guestTable->setItem(row, 2, slotItem);
 
     // Bitrate column (read-only: the VDO.Ninja API has no per-guest bitrate command)
     auto* bitrateItem = new QTableWidgetItem(formatBitrate(static_cast<int>(data.bitrate)));
     bitrateItem->setTextAlignment(Qt::AlignCenter);
-    guestTable->setItem(row, 5, bitrateItem);
+    guestTable->setItem(row, 3, bitrateItem);
 
     // Resolution column
     auto* resolutionItem = new QTableWidgetItem(formatResolution(data.resolution));
     resolutionItem->setTextAlignment(Qt::AlignCenter);
-    guestTable->setItem(row, 6, resolutionItem);
+    guestTable->setItem(row, 4, resolutionItem);
 
     // Health column: derived from bitrate and packet loss (no signal in API).
     auto* healthItem = new QTableWidgetItem(formatHealth(static_cast<int>(data.bitrate), data.packetLoss));
     healthItem->setTextAlignment(Qt::AlignCenter);
-    guestTable->setItem(row, 7, healthItem);
-
-    // Kick column (confirm first: kick has no undo)
-    auto* kickBtn = new QPushButton(QObject::tr("Kick"), this);
-    connect(kickBtn, &QPushButton::clicked, [this, data]() {
-        if (QMessageBox::question(this, QObject::tr("Kick guest"),
-              QObject::tr("Remove %1 from the room?").arg(QString::fromStdString(data.label))) != QMessageBox::Yes) return;
-        if (vdoBridge_ && sceneSelectorSpin && onAirIds_.count(data.streamId)) {
-            vdoBridge_->sendSceneMembershipCommand(data.streamId, sceneSelectorSpin->value(), false);
-        }
-        setGuestOnAir(data.streamId, false);
-        if (vdoBridge_) {
-            vdoBridge_->sendHangupCommand(data.streamId);
-        }
-        // Defer removal: removeRow deletes kickBtn itself, and deleting
-        // the sender mid-emission can crash Qt. Queue it instead.
-        QMetaObject::invokeMethod(this, [this, streamId = data.streamId]() {
-            removeGuestRow(streamId);
-        }, Qt::QueuedConnection);
-    });
-    guestTable->setCellWidget(row, 8, kickBtn);
+    guestTable->setItem(row, 5, healthItem);
 
     guests.push_back(data);
 }
@@ -1569,6 +1617,10 @@ void DirectorDock::removeGuestRow(const std::string& streamId) {
             guests.erase(guests.begin() + i);
             break;
         }
+    }
+    // Drop the guest from the shared selection.
+    if (selectedGuestIds_.erase(streamId) > 0) {
+        updateSelectionActions();
     }
 }
 
@@ -1626,27 +1678,9 @@ void DirectorDock::onGuestJoined(const std::string& streamId, const std::string&
         if (wall_) {
             wall_->setOnAir(streamId, true);
         }
-        // Show toast notification
-        QLabel* toast = new QLabel(QObject::tr("Guest %1 auto-added to output scene")
-            .arg(QString::fromStdString(data.label)), this);
-        toast->setAlignment(Qt::AlignCenter);
-        toast->setStyleSheet(QStringLiteral("background-color: rgba(0, 150, 255, 200); color: white; padding: 6px 12px; border-radius: 4px; font-size: 11px;"));
-        toast->setWindowFlags(Qt::ToolTip | Qt::FramelessWindowHint);
-        toast->setGeometry(width() - 200, 20, 180, 28);
-        toast->show();
-        // Fade out after 2 seconds.
-        QTimer::singleShot(2000, toast, [toast]() {
-            QPropertyAnimation* anim = new QPropertyAnimation(toast, "windowOpacity");
-            anim->setDuration(300);
-            anim->setStartValue(1.0);
-            anim->setEndValue(0.0);
-            anim->setEasingCurve(QEasingCurve::OutQuad);
-            anim->start(QPropertyAnimation::DeleteWhenStopped);
-            QObject::connect(anim, &QPropertyAnimation::finished, [toast]() {
-                toast->hide();
-                toast->deleteLater();
-            });
-        });
+        // One banner area for all notices.
+        showBanner(QObject::tr("%1 is on air (auto-add)")
+            .arg(QString::fromStdString(data.label)));
     }
     refreshTallies();
     updateLiveAlerts();
@@ -1663,7 +1697,7 @@ void DirectorDock::onGuestLeft(const std::string& streamId) {
         if (vdoBridge_ && sceneSelectorSpin) {
             vdoBridge_->sendSceneMembershipCommand(streamId, sceneSelectorSpin->value(), false);
         }
-        showBanner(QObject::tr("%1 left: removed from output").arg(QString::fromStdString(label)));
+        showBanner(QObject::tr("%1 left: off air").arg(QString::fromStdString(label)));
     } else {
         showBanner(QObject::tr("%1 left").arg(QString::fromStdString(label)));
     }
@@ -1698,8 +1732,8 @@ void DirectorDock::onTallyChanged(const std::string& streamId, int tally) {
         if (nameItem && nameItem->data(Qt::UserRole).toString() == QString::fromStdString(streamId)) {
             auto* tallyItem = guestTable->item(r, 1);
             if (tallyItem) {
-                tallyItem->setText(tally == 1 ? QObject::tr("Green") :
-                                  tally == 2 ? QObject::tr("Red") : QObject::tr("Off"));
+                tallyItem->setText(tally == 2 ? QObject::tr("On air") :
+                                  tally == 1 ? QObject::tr("Preview") : QObject::tr("Off air"));
                 tallyItem->setTextAlignment(Qt::AlignCenter);
             }
             emit tallyChanged(streamId, tally);
@@ -1709,33 +1743,13 @@ void DirectorDock::onTallyChanged(const std::string& streamId, int tally) {
 }
 
 void DirectorDock::onMicToggled(const std::string& streamId, bool mute) {
-    // Find the row for this streamId.
-    for (int r = 0; r < guestTable->rowCount(); r++) {
-        auto* nameItem = guestTable->item(r, 0);
-        if (nameItem && nameItem->data(Qt::UserRole).toString() == QString::fromStdString(streamId)) {
-            auto* muteBtn = qobject_cast<QPushButton*>(guestTable->cellWidget(r, 2));
-            if (muteBtn) {
-                muteBtn->setText(mute ? QObject::tr("Unmute") : QObject::tr("Mute"));
-            }
-            emit micToggled(streamId, mute);
-            return;
-        }
-    }
+    // The details table has no Mute column; tiles show the mute state.
+    emit micToggled(streamId, mute);
 }
 
 void DirectorDock::onBlindToggled(const std::string& streamId, bool blind) {
-    // Find the row for this streamId.
-    for (int r = 0; r < guestTable->rowCount(); r++) {
-        auto* nameItem = guestTable->item(r, 0);
-        if (nameItem && nameItem->data(Qt::UserRole).toString() == QString::fromStdString(streamId)) {
-            auto* blindBtn = qobject_cast<QPushButton*>(guestTable->cellWidget(r, 3));
-            if (blindBtn) {
-                blindBtn->setText(blind ? QObject::tr("Unblind") : QObject::tr("Blind"));
-            }
-            emit blindToggled(streamId, blind);
-            return;
-        }
-    }
+    // The details table has no Blind column; tiles show the blind state.
+    emit blindToggled(streamId, blind);
 }
 
 void DirectorDock::onGuestKicked(const std::string& streamId) {
@@ -1783,28 +1797,20 @@ void DirectorDock::setRoomStateManager(class RoomStateManager* manager) {
                         nameItem->text() != QString::fromStdString(info.label)) {
                         nameItem->setText(QString::fromStdString(info.label));
                     }
-                    auto* muteBtn = qobject_cast<QPushButton*>(guestTable->cellWidget(r, 2));
-                    if (muteBtn) {
-                        muteBtn->setText(info.isMuted ? QObject::tr("Unmute") : QObject::tr("Mute"));
+                    auto* slotItem = guestTable->item(r, 2);
+                    if (slotItem) {
+                        slotItem->setText(info.slot > 0 ? QObject::tr("Slot %1").arg(info.slot)
+                                                        : QObject::tr("No slot"));
                     }
-                    auto* blindBtn = qobject_cast<QPushButton*>(guestTable->cellWidget(r, 3));
-                    if (blindBtn) {
-                        blindBtn->setText(info.isBlinded ? QObject::tr("Unblind") : QObject::tr("Blind"));
-                    }
-                    auto* slotBtn = qobject_cast<QPushButton*>(guestTable->cellWidget(r, 4));
-                    if (slotBtn) {
-                        slotBtn->setText(info.slot > 0 ? QObject::tr("Slot %1").arg(info.slot)
-                                                       : QObject::tr("No slot"));
-                    }
-                    auto* bitrateItem = guestTable->item(r, 5);
+                    auto* bitrateItem = guestTable->item(r, 3);
                     if (bitrateItem) {
                         bitrateItem->setText(formatBitrate(info.bitrateKbps));
                     }
-                    auto* resolutionItem = guestTable->item(r, 6);
+                    auto* resolutionItem = guestTable->item(r, 4);
                     if (resolutionItem) {
                         resolutionItem->setText(formatResolution(info.resolution));
                     }
-                    auto* healthItem = guestTable->item(r, 7);
+                    auto* healthItem = guestTable->item(r, 5);
                     if (healthItem) {
                         healthItem->setText(formatHealth(info.bitrateKbps, info.packetLossPct));
                     }
@@ -1854,7 +1860,27 @@ void DirectorDock::setVdoBridge(class VdoBridge* bridge) {
 // ===== Show bar helpers (rundown, presets, selected actions, undo) =====
 
 void DirectorDock::showBanner(const QString& text) {
-    if (bannerLabel_) bannerLabel_->setText(text);
+    // Banner/toast area: one transient message (6 s), then the live alerts return.
+    bannerText_ = text;
+    if (bannerTimer_) {
+        if (text.isEmpty()) bannerTimer_->stop();
+        else bannerTimer_->start(6000);
+    }
+    refreshBanner();
+}
+
+void DirectorDock::refreshBanner() {
+    if (!bannerLabel_) return;
+    if (!bannerText_.isEmpty()) {
+        bannerLabel_->setStyleSheet(QString());
+        bannerLabel_->setText(bannerText_);
+    } else if (!poorText_.isEmpty()) {
+        bannerLabel_->setStyleSheet(QStringLiteral("color: #d08000; font-weight: bold;"));
+        bannerLabel_->setText(poorText_);
+    } else {
+        bannerLabel_->setStyleSheet(QString());
+        bannerLabel_->setText(QString());
+    }
 }
 
 void DirectorDock::setGuestOnAir(const std::string& streamId, bool onAir) {
@@ -1863,19 +1889,42 @@ void DirectorDock::setGuestOnAir(const std::string& streamId, bool onAir) {
 }
 
 std::vector<std::string> DirectorDock::selectedGuestIds() const {
-    std::vector<std::string> ids;
-    if (!guestTable) return ids;
-    for (const auto& range : guestTable->selectedRanges()) {
-        for (int r = range.topRow(); r <= range.bottomRow(); ++r) {
-            auto* item = guestTable->item(r, 0);
-            if (item) ids.push_back(item->data(Qt::UserRole).toString().toStdString());
+    return std::vector<std::string>(selectedGuestIds_.begin(), selectedGuestIds_.end());
+}
+
+void DirectorDock::updateSelectionActions() {
+    const bool has = !selectedGuestIds_.empty();
+    if (actAddSelected_) actAddSelected_->setEnabled(has);
+    if (actRemoveSelected_) actRemoveSelected_->setEnabled(has);
+    if (actMuteSelected_) actMuteSelected_->setEnabled(has);
+}
+
+void DirectorDock::applySelection(const std::vector<std::string>& ids) {
+    selectedGuestIds_.clear();
+    selectedGuestIds_.insert(ids.begin(), ids.end());
+    setTableSelection(ids);
+    if (wall_) wall_->setSelectedIds(ids);
+    updateSelectionActions();
+}
+
+void DirectorDock::setTableSelection(const std::vector<std::string>& ids) {
+    if (!guestTable || !guestTable->selectionModel()) return;
+    const bool oldBlocked = guestTable->blockSignals(true);
+    guestTable->clearSelection();
+    for (int r = 0; r < guestTable->rowCount(); ++r) {
+        auto* item = guestTable->item(r, 0);
+        if (!item) continue;
+        const std::string id = item->data(Qt::UserRole).toString().toStdString();
+        if (std::find(ids.begin(), ids.end(), id) != ids.end()) {
+            guestTable->selectionModel()->select(guestTable->model()->index(r, 0),
+                QItemSelectionModel::Select | QItemSelectionModel::Rows);
         }
     }
-    return ids;
+    guestTable->blockSignals(oldBlocked);
 }
 
 void DirectorDock::applyLayoutForCount() {
-    if (!autoLayoutCheck_ || !autoLayoutCheck_->isChecked()) return;
+    if (!actAutoLayout_ || !actAutoLayout_->isChecked()) return;
     if (!vdoBridge_ || !vdoBridge_->isDirectorActive() || !layoutGroup_) return;
     const int count = wall_ ? wall_->guestCount() : static_cast<int>(guests.size());
     int layout = 0;
@@ -1924,16 +1973,16 @@ void DirectorDock::onUndoRemove() {
     if (roomStateManager_ && !roomStateManager_->hasGuest(lastRemovedId_)) {
         showBanner(QObject::tr("Cannot undo: %1 is gone").arg(QString::fromStdString(lastRemovedLabel_)));
         lastRemovedId_.clear();
-        if (undoButton_) undoButton_->setEnabled(false);
+        if (actUndoRemove_) actUndoRemove_->setEnabled(false);
         return;
     }
     vdoBridge_->sendSceneMembershipCommand(lastRemovedId_, sceneSelectorSpin->value(), true);
     if (wall_) wall_->setOnAir(lastRemovedId_, true);
     setGuestOnAir(lastRemovedId_, true);
-    showBanner(QObject::tr("Put %1 back in the output").arg(QString::fromStdString(lastRemovedLabel_)));
+    showBanner(QObject::tr("%1 is back on air").arg(QString::fromStdString(lastRemovedLabel_)));
     lastRemovedId_.clear();
     if (undoTimer_) undoTimer_->stop();
-    if (undoButton_) undoButton_->setEnabled(false);
+    if (actUndoRemove_) actUndoRemove_->setEnabled(false);
 }
 
 void DirectorDock::onUndoKick() {
@@ -1942,16 +1991,16 @@ void DirectorDock::onUndoKick() {
     if (roomStateManager_ && !roomStateManager_->hasGuest(lastKickedId_)) {
         showBanner(QObject::tr("Cannot undo kick: %1 is gone").arg(QString::fromStdString(lastKickedLabel_)));
         lastKickedId_.clear();
-        if (undoButton_) undoButton_->setEnabled(false);
+        if (actUndoRemove_) actUndoRemove_->setEnabled(false);
         return;
     }
     vdoBridge_->sendSceneMembershipCommand(lastKickedId_, sceneSelectorSpin->value(), true);
     if (wall_) wall_->setOnAir(lastKickedId_, true);
     setGuestOnAir(lastKickedId_, true);
-    showBanner(QObject::tr("Put %1 back in the output").arg(QString::fromStdString(lastKickedLabel_)));
+    showBanner(QObject::tr("%1 is back on air").arg(QString::fromStdString(lastKickedLabel_)));
     lastKickedId_.clear();
     if (kickUndoTimer_) kickUndoTimer_->stop();
-    if (undoButton_) undoButton_->setEnabled(false);
+    if (actUndoRemove_) actUndoRemove_->setEnabled(false);
 }
 
 void DirectorDock::onSendChat() {
@@ -2002,15 +2051,15 @@ void DirectorDock::onOpenGuestAudio() {
     QDialog dialog(this);
     dialog.setWindowTitle(tr("Guest audio (OBS sources)"));
     auto* layout = new QVBoxLayout(&dialog);
-    auto* hint = new QLabel(tr("Volume, local mute and listen change the OBS guest sources. "
-                               "They do not change the guest's microphone. Listen turns on OBS "
+    auto* hint = new QLabel(tr("Volume, Mute in OBS and Listen change the OBS guest sources. "
+                               "They do not change the guest's microphone in VDO.Ninja. Listen turns on OBS "
                                "audio monitoring for one guest; pick a monitoring device in OBS "
                                "settings first."), &dialog);
     hint->setWordWrap(true);
     layout->addWidget(hint);
 
     auto* table = new QTableWidget(0, 4, &dialog);
-    table->setHorizontalHeaderLabels({tr("Guest"), tr("Volume"), tr("Local mute"), tr("Listen")});
+    table->setHorizontalHeaderLabels({tr("Guest"), tr("Volume"), tr("Mute in OBS"), tr("Listen")});
     table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
     table->setSelectionMode(QAbstractItemView::NoSelection);
     table->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -2100,7 +2149,7 @@ void DirectorDock::refreshTallies() {
         }
         guestTally_[id] = tally;
         vdoBridge_->sendGuestTallyCommand(id, tally);
-        const QString text = tally == 2 ? tr("Red") : tally == 1 ? tr("Green") : tr("Off");
+        const QString text = tally == 2 ? tr("On air") : tally == 1 ? tr("Preview") : tr("Off air");
         if (guestTable) {
             for (int r = 0; r < guestTable->rowCount(); ++r) {
                 auto* nameItem = guestTable->item(r, 0);
@@ -2116,7 +2165,7 @@ void DirectorDock::refreshTallies() {
 }
 
 void DirectorDock::onSpeakerTick() {
-    if (!activeSpeakerCheck_ || !activeSpeakerCheck_->isChecked()) return;
+    if (!actActiveSpeaker_ || !actActiveSpeaker_->isChecked()) return;
     if (!vdoBridge_ || !vdoBridge_->isDirectorActive() || !roomStateManager_) return;
 
     const auto allGuests = roomStateManager_->getAllGuests();
@@ -2215,7 +2264,8 @@ void DirectorDock::clearSpeakerMeters() {
 }
 
 void DirectorDock::updateLiveAlerts() {
-    if (!alertLabel_) return;
+    // Poor connection notices go through the same banner area as undo and
+    // reconnect notices. A transient message wins; the alert shows after it.
     QStringList poor;
     if (roomStateManager_) {
         for (const auto& pair : roomStateManager_->getAllGuests()) {
@@ -2225,8 +2275,9 @@ void DirectorDock::updateLiveAlerts() {
             }
         }
     }
-    alertLabel_->setText(poor.isEmpty() ? QString()
-                                        : tr("Poor connection: %1").arg(poor.join(QStringLiteral(", "))));
+    poorText_ = poor.isEmpty() ? QString()
+                               : tr("Poor connection: %1").arg(poor.join(QStringLiteral(", ")));
+    refreshBanner();
 }
 
 void DirectorDock::toggleIsoForGuest(const std::string& streamId) {
@@ -2263,6 +2314,29 @@ void DirectorDock::stopAllIso() {
     if (recorder_) recorder_->stopAll();
 }
 
+void DirectorDock::clearGuestSession() {
+    // Stop every ISO recording so the files are finalized before the room goes.
+    stopAllIso();
+    updateFeedbackDetector();
+    // Drop stale guest rows and selection so the next room starts clean.
+    guests.clear();
+    onAirIds_.clear();
+    lastRemovedId_.clear();
+    guestTally_.clear();
+    lastHealth_.clear();
+    clearSpeakerMeters();
+    highlightedSpeaker_.clear();
+    if (chatLog_) chatLog_->clear();
+    if (undoTimer_) undoTimer_->stop();
+    if (actUndoRemove_) actUndoRemove_->setEnabled(false);
+    if (guestTable) guestTable->setRowCount(0);
+    selectedGuestIds_.clear();
+    if (wall_) wall_->setSelectedIds({});
+    updateSelectionActions();
+    showBanner(QString());
+    updateLiveAlerts();
+}
+
 
 void DirectorDock::updatePreview() {
     if (!preview_ || !showVideoCheck_ || !wall_ || !viewCombo_) {
@@ -2277,7 +2351,7 @@ void DirectorDock::updatePreview() {
 
     // Director page: shows every guest on the one page the Director already has.
     // Hidden by default (Hide Director page). Controls still work while hidden.
-    const bool pageHidden = hidePageCheck_ && hidePageCheck_->isChecked();
+    const bool pageHidden = actHidePage_ && actHidePage_->isChecked();
     const bool pageView = running && !wallView && !pageHidden;
     if (pageView) {
         vdoBridge_->setPreviewVisible(true);

@@ -829,27 +829,34 @@ The dock code is split across three `.cpp` files. The class is still declared in
 | `fullUIContainer` | `QWidget*` | Shown after connecting |
 | `roomNameEdit` | `QLineEdit*` | Room name |
 | `roomPasswordEdit` | `QLineEdit*` | Password field (hidden until "Password protected" is checked), password echo mode |
-| `startButton` | `QPushButton*` | "Start Room" |
-| `disconnectButton` | `QPushButton*` | "Disconnect" |
-| `copyInviteButton` | `QToolButton*` | "Copy Invite" with a drop-down menu |
-| `settingsButton` | `QPushButton*` | "Settings" (ask for the vdo.ninja URL) |
-| `roomMgmtToggleButton` | `QPushButton*` | Switch between the guest list and room management |
-| `bitrateBar` | `QWidget*` | Room-wide bitrate bar, disabled until the room starts |
+| `roomBar_` | `QWidget*` | Room bar: four named zones (Room, Output, Share, Feed) and the overflow button |
+| `startButton` | `QPushButton*` | Primary button: "Start Room" (blue), or "Stop Room" (red, asks first) while the room runs |
+| `copyInviteButton` | `QToolButton*` | "Invite" with a drop-down menu |
+| `overflowButton_` | `QToolButton*` | Ellipsis icon button (accessible name "More options") with `overflowMenu_` |
+| `overflowMenu_` | `QMenu*` | Settings..., Room management ✓, ISO recording ▸, Preflight check, Details table ✓, Hide Director page ✓, Guest audio... |
+| `layoutButton_` | `QToolButton*` | "Layout: <name>", opens the 3 x 3 preview grid; disabled until the room runs |
+| `bitrateBar` | `QWidget*` | Room-wide bitrate controls inside the Output zone, disabled until the room runs |
 | `roomBitrateSpin` | `QSpinBox*` | 0..20000, step 250, suffix ` kbps`, 0 shows "No limit" |
 | `bitrateApplyButton` | `QPushButton*` | "Apply" |
 | `sceneSelectorSpin` | `QSpinBox*` | Named `sceneSelectorSpin`, 1..8, "Program Scene" |
 | `bottomStack` | `QStackedWidget*` | Page 0 = guest table, page 1 = room management |
-| `guestTable` | `QTableWidget*` | 9 columns (see below) |
+| `guestTable` | `QTableWidget*` | 6 read-only columns (see below) |
 | `roomManagementPanel` | `QWidget*` | "Room Management" page |
 | `roomTable` | `QTableWidget*` | Columns Room, Status, Action |
 | `roomStateManager_`, `vdoBridge_` | raw pointers | Non-owning |
 | `guests` | `std::vector<VdoGuestSourceData>` | Cached dock guest list |
-| `roomStarted` | `bool` | Room state |
+| `roomStarted` | `bool` | UI state (login panel or full UI) |
+| `roomRunning_` | `bool` | Room runs (Start/Stop text, enabled/disabled room controls) |
 
 ### Guest table columns (header)
 
-0 Name, 1 Tally, 2 Mute, 3 Blind, 4 Slot, 5 Bitrate, 6 Resolution, 7 Health, 8 Kick.
-Header resizing is stretch, rows are selectable, cells are not editable.
+0 Name, 1 Tally, 2 Slot, 3 Bitrate, 4 Resolution, 5 Health.
+The table is read-only (no buttons or editors). Header resizing is stretch,
+rows are selectable. Its selection and the tile selection are one model,
+stored in `selectedGuestIds_` (`std::set<std::string>`). `applySelection`,
+`setTableSelection` and `updateSelectionActions` keep the table, the wall and
+the selected-guest actions in sync. The tile overlay and the Guests menu hold
+all guest actions.
 
 ### Signals
 
@@ -863,11 +870,12 @@ Header resizing is stretch, rows are selectable, cells are not editable.
 | `guestKicked(streamId)` | `onGuestKicked` |
 | `guestOnAirToggled(streamId, onAir)` | `onGuestOnAirToggled` |
 
-Guest tile controls: a **Layout** row under the view row shows preview
-thumbnails for the automatic layout and the eight mixer layouts. Clicking one
-calls `VdoBridge::sendLayoutCommand(index)` (0 = automatic). The row is disables
-until the room starts. The guest wall signals are wired to
-`sendSetSlotCommand`, `sendSoloVideoCommand` and the clipboard.
+Guest tile controls: the **Layout** button in the view row opens a popover with
+a 3 x 3 grid of previews for the automatic layout and the eight mixer layouts.
+Clicking one calls `VdoBridge::sendLayoutCommand(index)` (0 = automatic) and
+closes the popover. The button and grid are disabled until the room starts. The
+guest wall signals are wired to `sendSetSlotCommand`, `sendSoloVideoCommand` and
+the clipboard.
 
 ### Constructor
 
@@ -876,40 +884,43 @@ button), then `fullUIContainer` with the room bar, bitrate bar, and
 `bottomStack` (guest table page and room management page). Calls
 `loadSettings()` and starts with the login panel (`setRoomStarted(false)`).
 
-`setupRoomBar()` creates the room container with the room name, password field
-and "Password protected" checkbox, Start Room, Disconnect, Copy Invite (menu:
-Guest invite, Guest invite with a name..., Guest invite with a stream ID...,
-separator, Co-director link), Settings, Room Management, the "Output scene:"
-label and the scene spin box, the "Auto-add to output" checkbox (which
-when checked, automatically adds new guests to the output scene when they
-join), and the "Return Feed" checkbox (which when checked, routes OBS program
-audio to all guests and adds `&noaudio` to the director URL to prevent
-feedback).
+`setupRoomBar()` creates `roomBar_` with four named zone frames:
+- **Room**: room name, "Password" toggle, password field, and the one primary
+  `startButton` (Start Room / Stop Room). Stop asks for confirmation.
+- **Output**: "Scene" label next to `sceneSelectorSpin`, `bitrateBar`, and the
+  "Auto-add new guests" checkbox.
+- **Share**: `copyInviteButton` ("Invite"; menu: Guest invite, Guest invite with
+  a name..., Guest invite with a stream ID..., separator, Co-director link).
+- **Feed**: "Return feed" checkbox (routes OBS program audio to all guests and
+  adds `&noaudio` to the director URL) and the Talkback button.
+The trailing `overflowButton_` opens `overflowMenu_`, filled in
+`setupGuestPage` on `aboutToShow`.
 
-`setupBitrateBar()` creates the bitrate label, spin box, Apply button and
-tooltip, and disables the bar.
+`setupBitrateBar()` creates the short "Bitrate" label, spin box (suffix
+" kbps", 0 = "No limit"), Apply button and tooltip. It lives in the Output zone
+and is disabled until the room runs.
 
 `setupGuestTable()` creates the guest table and sets headers.
 
-`setupRoomManagement()` creates the room table and the "Create Room" and
-"Back to Guests" buttons.
+`setupRoomManagement()` creates the room table and the "Back to Guests" button.
+The page is opened from the overflow menu (`actRoomManagement_`).
 
 ### Slots and methods
 
 | Method | Behaviour |
 | --- | --- |
 | `onConnect()` | Reads the server URL (custom field or combo data), saves `serverUrl` in `QSettings`, calls `setRoomStarted(true)`. |
-| `onStartRoom()` | Sanitizes the room name with `sanitizeRoomName`, stores it in the field, saves settings, sets room name and password in `RoomStateManager`, builds a `DirectorConfig` with the saved server URL, calls `vdoBridge_->startDirector`. On success: marks the room started, enables Disconnect, disables Start and the room fields, enables the bitrate bar and refreshes the room table. Returns early when the name is empty. |
-| `onDisconnect()` | Stops the room UI state, calls `vdoBridge_->stopDirector`, disables the bitrate bar, clears dock guests and the guest table, refreshes the room table, calls `setRoomStarted(false)` (shows the login panel). |
+| `onStartRoom()` | Sanitizes the room name with `sanitizeRoomName`, stores it in the field, saves settings, sets room name and password in `RoomStateManager`, builds a `DirectorConfig` with the saved server URL, calls `vdoBridge_->startDirector`. On success: sets `roomRunning_ = true`, calls `updateRoomControls()` (Stop Room, room fields off, bitrate and Layout on) and refreshes the room table. Returns early when the name is empty. |
+| `onDisconnect()` | Sets `roomRunning_ = false`, calls `updateRoomControls()`, clears the wall and preview, calls `vdoBridge_->stopDirector`, calls `clearGuestSession()`, returns to the guest page, refreshes the room table, calls `setRoomStarted(false)` (shows the login panel). |
+| `updateRoomControls()` | Sets the Start/Stop text, style and tooltip, and enables or disables the room fields, `bitrateBar`, `layoutBar_` and `layoutButton_` from `roomRunning_`. Called from `setRoomStarted`, `onStartRoom` success and `onDisconnect`. |
 | `onApplyRoomBitrate()` | `vdoBridge_->sendBitrateCommand("*", roomBitrateSpin->value())`. |
 | `onCopyInvite()` / `onCopyInviteWithName()` / `onCopyInviteWithId()` | Call `copyInviteLink` with no name, a typed name, or a sanitized stream ID used as both name and push ID. |
 | `copyInviteLink(name, pushId)` | Warns when the room name is empty. Reads `serverUrl` from `QSettings`, uses the password only when the password field is visible, builds the invite with `buildGuestInviteUrl`, copies it to the clipboard and shows a "Guest link copied" tooltip. |
 | `onCopyCoDirectorLink()` | Warns when the room name is empty. Builds a director URL with no API key using the 4-argument `buildDirectorUrl`, copies it and shows a tooltip. |
-| `onOpenSettings()` | `QInputDialog` for the vdo.ninja URL. Saves it as `serverUrl` and updates the combo box / custom field. |
+| `onOpenSettings()` | `QInputDialog` for the vdo.ninja URL, filled with the current URL. Saves it as `serverUrl` and updates the combo box / custom field. Opened from the overflow menu. |
 | `onSceneSelectorChanged(scene)` | Saves `programScene` in `QSettings`. |
-| `onToggleRoomManagement()` | Switches `bottomStack` between page 0 and 1 and updates the button text. |
-| `onTerminateRoom()` | Stops the director if active, clears guests and table, disables the bitrate bar, resets the room UI to the disconnected state and shows the login panel. |
-| `onCreateRoom()` | Switches to the guest page and focuses the room name field. |
+| `onToggleRoomManagement()` | Switches `bottomStack` between page 0 and 1 and keeps `actRoomManagement_` in step. |
+| `onTerminateRoom()` | Asks for confirmation (default No). Stops the director if active, calls `clearGuestSession()`, resets the room UI to the disconnected state and shows the login panel. |
 | `onGuestOnAirToggled(streamId, onAir)` | Emits `guestOnAirToggled`. |
 | `loadSettings()` | Loads `serverUrl` (selects the matching combo entry or `custom` plus the URL field), `roomName`, `roomPassword`, `programScene` and `returnFeedEnabled`. |
 | `saveSettings()` | Saves `roomName`, `roomPassword` and `serverUrl` (custom field text when `custom`). |
@@ -927,26 +938,17 @@ tooltip, and disables the bar.
 - Adds a row:
   - column 0: label, `UserRole` = stream ID
   - column 1: `Green` (tally 1), `Red` (tally 2) or `Off`
-  - column 2: Mute/Unmute button. A click calls `sendMicCommand` and flips the
-    button text.
-  - column 3: Blind/Unblind button. A click calls `sendCameraCommand` and
-    flips the button text.
-  - column 4: Slot button. A click toggles the guest between `No slot` and
-    `Slot 1` and calls `sendSetSlotCommand` with 0 or 1.
-  - column 5: bitrate text item (`formatBitrate`).
-  - column 6: resolution text item (`formatResolution`).
-  - column 7: Health text item (`formatHealth`: Good/Fair/Poor from bitrate and packet loss).
-  - column 8: Kick button. A click asks for confirm, takes the guest out of the
-    output first, calls `sendHangupCommand` and queues
-    `removeGuestRow(streamId)` with `Qt::QueuedConnection` (removing the
-    button during its own click signal can crash Qt).
+  - column 2: slot text (`Slot N` or `No slot`, from `RoomStateManager`).
+  - column 3: bitrate text item (`formatBitrate`).
+  - column 4: resolution text item (`formatResolution`).
+  - column 5: Health text item (`formatHealth`: Good/Fair/Poor from bitrate and packet loss).
 - Appends `data` to `guests`.
 
-The state callback also keeps the Slot button, the bitrate text and the
-resolution text in sync with `RoomStateManager`.
+All cells are plain read-only items. The state callback keeps the slot, bitrate,
+resolution and health text in sync with `RoomStateManager`.
 
 `removeGuestRow(streamId)`: removes the matching table row and the matching
-entry in `guests`.
+entry in `guests`, and drops the guest from `selectedGuestIds_`.
 
 `refreshGuestTable()`: rebuilds the table from `guests`.
 
@@ -963,25 +965,36 @@ The guest page has a second row (`showRow`) above the layout row:
   under `QSettings` groups `rundowns` and `presets`. `loadShow` matches guests
   by label (stream IDs change on reconnect), applies slots always, and applies
   mute/blind/output only for rundowns (`full = true`).
-- `autoLayoutCheck_`: when on, `applyLayoutForCount()` picks layout by guest
-  count (1->1, 2->5, 3-4->7, 5+->8, else 0) on join and leave.
+- `actAutoLayout_`: checkable `QAction` in the Show menu. When on,
+  `applyLayoutForCount()` picks layout by guest count (1->1, 2->5, 3-4->7,
+  5+->8, else 0) on join and leave.
 - `talkbackButton_` (hold): pressed saves the Return Feed state and forces it on;
   released restores it. The API has no per-guest talkback, so this goes to all guests.
-- Selected actions use `selectedGuestIds()` (rows selected in the details table):
-  `onAddSelected`, `onRemoveSelected`, `onMuteSelected` (toggle), `onMuteAll`.
+- Selected actions use `selectedGuestIds()` (the shared tile/table selection in
+  `selectedGuestIds_`): `onAddSelected`, `onRemoveSelected`, `onMuteSelected`
+  (toggle), `onMuteAll`. The checkboxes and hidden buttons became persistent
+  `QAction` members (`actAddSelected_`, `actRemoveSelected_`, `actMuteSelected_`,
+  `actAddAll_`, `actRemoveAll_`, `actMuteAll_`, `actActiveSpeaker_`,
+  `actAutoLayout_`, `actUndoRemove_`, `actDetailsTable_`, `actHidePage_`,
+  `actGuestAudio_`, `actPreflight_`, `actSaveShow_`, `actSavePreset_`); menus and
+  shortcuts trigger them.
 - `onUndoRemove()`: re-adds `lastRemovedId_` for 10 seconds (`undoTimer_`).
-  Kick has no undo; both Kick buttons and Remove all ask for confirm.
-- Hotkeys: Ctrl+Shift+A/R/M for add/remove/mute selected, Ctrl+Z for undo.
+  The tile **More** menu "Kick from room" and "Take all off air" ask for confirm.
+- Hotkeys are set on the actions: Ctrl+Shift+A/R/M for on air/off air/mute
+  selected, Ctrl+Z for undo. The menus show them.
 - `onAirIds_` mirrors the wall on-air state for leave/kick handling and undo.
 - `leftAtMs_` stores leave times by label. A join with the same label within
   60 seconds shows a reconnect banner.
-- `showBanner(text)`: writes to `bannerLabel_`.
+- `showBanner(text)` and `refreshBanner()`: one banner area (`bannerLabel_` in
+  the show row). A transient message (undo, reconnect, auto-add, chat, ISO)
+  lasts 6 seconds (`bannerTimer_`). After it, `poorText_` from
+  `updateLiveAlerts()` shows in orange.
 - `setGuestOnAir(streamId, onAir)` updates `onAirIds_` and calls
   `refreshTallies()`.
 
 ### Hide Director page, chat, and live show tools (1.0.27)
 
-- `hidePageCheck_` ("Hide Director page", QSettings key `hideDirectorPage`, default
+- `actHidePage_` ("Hide Director page", QSettings key `hideDirectorPage`, default
   true): in `updatePreview()` the Director page view is skipped while it is checked.
   Controls still work; the Director page keeps its hidden CSS.
 - Chat: `chatEdit_`, `chatToGuestCheck_`, `onSendChat()`, and
@@ -1010,7 +1023,7 @@ The guest page has a second row (`showRow`) above the layout row:
   on the others, but their buttons keep the state from when the dialog opened.
   All three controls are disabled when the guest has no OBS guest source.
   Values come from `getGuestSourceAudioState`.
-- Active speaker: `activeSpeakerCheck_` (QSettings `activeSpeaker`, default
+- Active speaker: `actActiveSpeaker_` (QSettings `activeSpeaker`, default
   false) and `speakerTimer_` (300 ms, `onSpeakerTick()`). A volmeter
   (`obs_volmeter_create(OBS_FADER_LOG)`, callback `speakerMeterCallback`) is
   attached to each guest's OBS source (`getGuestSource`). The loudest guest
@@ -1032,11 +1045,12 @@ The guest page has a second row (`showRow`) above the layout row:
   blinded guests, guests not in `onAirIds_`, guests with health `Poor`,
   password missing (password field empty or hidden), Return Feed on, Return Feed
   on while `anyGuestSourceMonitorOnly()` is true (a local feedback path), and
-  OBS not streaming or recording. The **Check...** button shows the list in a
+  OBS not streaming or recording. **Preflight check** in the overflow menu shows the list in a
   `QMessageBox`.
-- Live alerts: `updateLiveAlerts()` writes "Poor connection: <names>" to
-  `alertLabel_` in the view row. The state callback compares the new health
-  with `lastHealth_` and shows a banner once when a guest turns `Poor`.
+- Live alerts: `updateLiveAlerts()` sets `poorText_` to "Poor connection:
+  <names>" and calls `refreshBanner()`. The state callback compares the new
+  health with `lastHealth_` and shows a banner once when a guest turns `Poor`.
+  Both use the same banner area as the transient notices.
 - Tally: `refreshTallies()` (public) compares each guest against the current
   OBS program scene (`obs_frontend_get_current_scene`) and preview scene
   (`obs_frontend_get_current_preview_scene`) with
@@ -1095,16 +1109,37 @@ The wall of live guest tiles for the dock.
 - One OBS display draws all tiles. Each tile has a private low-bitrate
   `browser_source` (solo view, no audio) painted with a QPainter overlay.
 - Overlay contents: slot badge (colored like the mixer), name chip, state
-  badges (`IN OUTPUT`, `HIGHLIGHT`, `MUTED`, `CAM OFF`), stats chip and a
-  two-row hover toolbar: Mute/Unmute, Blind/Unblind, Add/Remove, Hide/Unhide,
-  Kick on the bottom row; Highlight/Unhighlight, Copy ID, Copy link, Rename on
-  the row above. A HIDDEN badge shows a hidden guest.
+  badges (`ON AIR`, `HIGHLIGHT`, `HIDDEN`, `MUTED`, `CAM OFF`), stats chip and
+  a single-row toolbar with three buttons: **Mute/Unmute**, **On air/Off air**
+  and **More**, each with a line icon (mic/mic-off, on-air/off-air, ellipsis).
+  **More** opens a `QMenu` with Camera off/on, Hide from room/Show in room,
+  Highlight, Copy stream ID, Copy solo link, Rename… and **Kick from room**
+  (red icon and text, asks first) (`Action*` enum, `openMoreMenu`,
+  `runTileAction`).
+- Selection: a selected tile has a blue inner border. Click the tile body to
+  select only that tile; Ctrl+click toggles it. `selectionChanged(ids)` is
+  emitted after a body click, and `setSelectedIds` mirrors the dock's shared
+  selection onto the tiles.
 - Signals: `muteRequested`, `blindRequested`, `onAirRequested`, `kickRequested`,
   `slotChangeRequested`, `swapSlotsRequested`, `highlightRequested`,
-  `soloLinkRequested`, `hideRequested`, `renameRequested`, `countChanged`.
+  `soloLinkRequested`, `hideRequested`, `renameRequested`, `countChanged`,
+  `selectionChanged`.
 - Mouse handling: click a button to send its request; click the slot badge to
   open the slot menu (No slot, Slot 1-10); press the tile body and drag onto
-  another tile to swap slots.
+  another tile to swap slots; click the tile body without a drag to select it.
+
+## `src/ui/DockIcons.hpp` / `.cpp` and `src/ui/icons`
+
+The 25 line icons from `docs/ui-review/icons` live in `src/ui/icons` and are
+built into the plugin by `src/ui/icons.qrc` (prefix `/vdoninja`). The SVGs use
+`currentColor`, which Qt does not resolve, so `DockIcons::icon(name, size,
+color)` and `DockIcons::pixmap(name, size, color)` replace it with a real
+colour and render with `QSvgRenderer` at the screen pixel density. The default
+colour is the theme text colour. White is used on the blue/red buttons and red
+`#ff6b6b` for Kick. Icons are 16 px in the dock, buttons, menus and the tile
+overlay (the overlay scales its own to the tile). The tile overlay draws the
+pixmaps in `GuestWall::paintOverlay`; the dock sets `QIcon` on its buttons and
+`QAction`s. The plugin links `Qt6::Svg`.
 
 ## `src/ui/DirectorPreview.hpp` / `.cpp`
 

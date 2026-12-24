@@ -46,6 +46,8 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
 #include <unordered_map>
 
 class QPlainTextEdit;
+class QAction;
+class QMenu;
 class GuestRecorder;
 class FeedbackDetector;
 
@@ -103,15 +105,15 @@ private:
     QStackedWidget* bottomStack;
     QWidget* roomManagementPanel;
     QTableWidget* roomTable;
-    QPushButton* roomMgmtToggleButton;
 
-    // Room bar widgets
+    // Room bar widgets: Room / Output / Share / Feed zones plus one overflow menu
+    QWidget* roomBar_ = nullptr;
     QLineEdit* roomNameEdit;
     QLineEdit* roomPasswordEdit;
     QPushButton* startButton;
-    QPushButton* disconnectButton;
     QToolButton* copyInviteButton;
-    QPushButton* settingsButton;
+    QToolButton* overflowButton_ = nullptr;
+    QMenu* overflowMenu_ = nullptr;
 
     // Room-wide bitrate bar (the API applies "bitrate" to the whole room)
     QWidget* bitrateBar;
@@ -127,10 +129,37 @@ private:
     // Show bar: rundown, presets, auto layout, talkback, selected actions, undo
     QComboBox* rundownCombo_ = nullptr;
     QComboBox* presetCombo_ = nullptr;
-    QCheckBox* autoLayoutCheck_ = nullptr;
     QPushButton* talkbackButton_ = nullptr;
-    QPushButton* undoButton_ = nullptr;
     QLabel* bannerLabel_ = nullptr;
+    QTimer* bannerTimer_ = nullptr;
+    QString bannerText_;
+    QString poorText_;
+
+    // One QAction per control. Menus, shortcuts and the tile wall use these
+    // actions, so every control has a single definition and a single state.
+    QAction* actAddSelected_ = nullptr;
+    QAction* actRemoveSelected_ = nullptr;
+    QAction* actMuteSelected_ = nullptr;
+    QAction* actAddAll_ = nullptr;
+    QAction* actRemoveAll_ = nullptr;
+    QAction* actMuteAll_ = nullptr;
+    QAction* actActiveSpeaker_ = nullptr;
+    QAction* actAutoLayout_ = nullptr;
+    QAction* actUndoRemove_ = nullptr;
+    QAction* actDetailsTable_ = nullptr;
+    QAction* actHidePage_ = nullptr;
+    QAction* actGuestAudio_ = nullptr;
+    QAction* actPreflight_ = nullptr;
+    QAction* actSaveShow_ = nullptr;
+    QAction* actSavePreset_ = nullptr;
+    QAction* actSettings_ = nullptr;
+    QAction* actRoomManagement_ = nullptr;
+    // Shared selection (stream IDs). The tiles and the details table show the
+    // same selection, and the selected-guest actions read it.
+    std::set<std::string> selectedGuestIds_;
+    void applySelection(const std::vector<std::string>& ids);
+    void setTableSelection(const std::vector<std::string>& ids);
+    void updateSelectionActions();
     QTimer* undoTimer_ = nullptr;
     bool talkbackWasOn_ = false;
     bool talkbackActive_ = false;
@@ -141,8 +170,7 @@ private:
     std::string lastKickedId_;
     std::string lastKickedLabel_;
     QTimer* kickUndoTimer_ = nullptr;
-    // Hide Director page and chat send
-    QCheckBox* hidePageCheck_ = nullptr;
+    // Chat send
     QLineEdit* chatEdit_ = nullptr;
     QCheckBox* chatToGuestCheck_ = nullptr;
     QPlainTextEdit* chatLog_ = nullptr;
@@ -152,14 +180,12 @@ private:
         obs_volmeter_t* meter = nullptr;
         std::atomic<float> peakDb{-100.0f};
     };
-    QCheckBox* activeSpeakerCheck_ = nullptr;
     QTimer* speakerTimer_ = nullptr;
     std::unordered_map<std::string, SpeakerMeter*> speakerMeters_;
     std::unordered_map<std::string, qint64> speakerToggledAt_;
     std::string highlightedSpeaker_;
 
     // Preflight and live alerts
-    QLabel* alertLabel_ = nullptr;
     std::unordered_map<std::string, QString> lastHealth_;
 
     // Last tally sent per guest (0 off, 1 preview, 2 live)
@@ -173,8 +199,9 @@ private:
     std::unique_ptr<FeedbackDetector> feedbackDetector_;
     QTimer* feedbackTimer_ = nullptr;
 
-    // Layout preview thumbnails (mixer layouts 1-8 and the auto layout)
+    // Layout picker: 3 x 3 grid of previews inside a Layout button popover
     QWidget* layoutBar_ = nullptr;
+    QToolButton* layoutButton_ = nullptr;
     class QButtonGroup* layoutGroup_ = nullptr;
 
     // Guest list table
@@ -183,7 +210,6 @@ private:
     // Director video preview (one page shows every guest)
     class DirectorPreview* preview_ = nullptr;
     QCheckBox* showVideoCheck_ = nullptr;
-    QCheckBox* showTableCheck_ = nullptr;
     QComboBox* viewCombo_ = nullptr;
     QStackedWidget* viewStack_ = nullptr;
     QLabel* guestCountLabel_ = nullptr;
@@ -200,6 +226,7 @@ private:
 
     // Room state
     bool roomStarted;
+    bool roomRunning_ = false;
 
     // Helper methods
     void setupRoomBar();
@@ -219,6 +246,8 @@ private:
     void refreshRoomTable();
     void copyInviteLink(const QString& name, const QString& pushId);
     void showBanner(const QString& text);
+    void refreshBanner();
+    void updateRoomControls();
     void setGuestOnAir(const std::string& streamId, bool onAir);
     std::vector<std::string> selectedGuestIds() const;
     void applyLayoutForCount();
@@ -236,6 +265,7 @@ private:
     QStringList collectPreflightIssues() const;
     void toggleIsoForGuest(const std::string& streamId);
     void stopAllIso();
+    void clearGuestSession();
     void updateFeedbackDetector();
     void onFeedbackTick();
     void onFeedbackDetected(uint32_t hz, float peakDb, float riseDb);
@@ -251,7 +281,6 @@ private slots:
     void onCopyCoDirectorLink();
     void onToggleRoomManagement();
     void onTerminateRoom();
-    void onCreateRoom();
     void onSceneSelectorChanged(int scene);
     void onSaveRundown();
     void onLoadRundown();

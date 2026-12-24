@@ -1,0 +1,851 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>VDO.Ninja Director dock — wireframe</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --dock: #191c22;
+    --panel: #20242b;
+    --panel-2: #272c35;
+    --panel-3: #303641;
+    --inset: #14171c;
+    --line: #333945;
+    --line-2: #414856;
+    --text: #e8ebf0;
+    --dim: #9aa3b1;
+    --faint: #6d7684;
+    --accent: #3b82f6;
+    --accent-soft: rgba(59, 130, 246, 0.16);
+    --ok: #22c55e;
+    --warn: #f59e0b;
+    --danger: #ef4444;
+    --onair: #ef4444;
+    --r: 8px;
+    --r-sm: 6px;
+    --icon-size: 16px;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  [hidden] { display: none !important; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.45 "Segoe UI", system-ui, -apple-system, Roboto, Helvetica, Arial, sans-serif;
+    padding: 28px 20px 64px;
+    -webkit-font-smoothing: antialiased;
+  }
+  .sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+  .wrap { max-width: 900px; margin: 0 auto; }
+  .doc {
+    display: flex; align-items: baseline; justify-content: space-between;
+    gap: 12px; flex-wrap: wrap; margin-bottom: 12px; padding: 0 2px;
+  }
+  .doc h1 { font-size: 15px; font-weight: 600; margin: 0; letter-spacing: -0.01em; }
+  .doc p { margin: 0; color: var(--faint); font-size: 12px; }
+
+  .ic {
+    width: var(--icon-size); height: var(--icon-size);
+    display: block; flex: none;
+    fill: none; stroke: currentColor;
+    stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round;
+  }
+
+  .dock {
+    background: var(--dock);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 8px;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+  }
+
+  /* ---- Room bar ---- */
+  .bar-room {
+    display: flex; flex-wrap: wrap; align-items: stretch;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+  }
+  .grp { display: flex; flex-direction: column; gap: 6px; padding: 9px 12px; min-width: 0; }
+  .grp + .grp { border-left: 1px solid var(--line); }
+  .grp.grow { flex: 1 1 220px; }
+  .glabel {
+    font-size: 10px; font-weight: 700; letter-spacing: 0.09em;
+    text-transform: uppercase; color: var(--faint);
+  }
+  .row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+  .in, .sel {
+    height: 30px; min-width: 0;
+    background: var(--inset); color: var(--text);
+    border: 1px solid var(--line); border-radius: var(--r-sm);
+    padding: 0 8px; font: inherit; font-size: 13px;
+  }
+  .in:focus-visible, .sel:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .in-room { width: 130px; font-weight: 600; }
+  .sel-scene { width: 56px; }
+  .in-bps { width: 74px; }
+  .unit { color: var(--faint); font-size: 12px; }
+
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    height: 30px; padding: 0 10px;
+    background: var(--panel-2); color: var(--text);
+    border: 1px solid var(--line-2); border-radius: var(--r-sm);
+    font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer;
+    transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+  }
+  .btn:hover { background: var(--panel-3); border-color: #525b6a; }
+  .btn:active { transform: translateY(1px); }
+  .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .btn[disabled] { opacity: 0.45; cursor: not-allowed; }
+  .btn-icon { width: 30px; padding: 0; }
+  .btn-sm { height: 26px; padding: 0 8px; font-size: 12px; --icon-size: 14px; }
+  .btn-danger { background: transparent; border-color: #79302f; color: #ffc4c4; }
+  .btn-danger:hover { background: #391a1a; border-color: #a13b3a; }
+  .btn-on[aria-pressed="true"] {
+    background: var(--accent-soft); border-color: var(--accent); color: #dbeafe;
+  }
+  .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn-primary:hover { background: #2f70d8; border-color: #2f70d8; }
+  .caret { color: var(--faint); font-size: 9px; line-height: 1; }
+
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    height: 24px; padding: 0 8px; border-radius: 999px;
+    font-size: 11px; font-weight: 600; letter-spacing: 0.02em;
+    background: rgba(239, 68, 68, 0.14); color: #ffb4b4; border: 1px solid #79302f;
+  }
+  .pill i { width: 6px; height: 6px; border-radius: 50%; background: var(--danger); }
+  .chk { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dim); cursor: pointer; }
+  .chk input { accent-color: var(--accent); width: 14px; height: 14px; }
+
+  /* ---- Context bar ---- */
+  .bar-ctx {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    margin-top: 8px; padding: 8px 12px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+  }
+  .selinfo { display: flex; align-items: baseline; gap: 7px; padding-right: 10px; border-right: 1px solid var(--line); }
+  .selinfo strong { font-size: 13px; }
+  .selinfo span { color: var(--faint); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; }
+  .ctx-actions { display: flex; align-items: center; gap: 6px; }
+  .spacer { flex: 1 1 12px; }
+  .ctx-end { display: flex; align-items: center; gap: 6px; }
+
+  /* ---- Stage ---- */
+  .stage {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(186px, 1fr));
+    gap: 8px; margin-top: 8px;
+  }
+  .tile {
+    position: relative; aspect-ratio: 16 / 10; min-height: 116px;
+    border: 2px solid #2c313b; border-radius: 8px;
+    background: var(--inset); overflow: hidden; cursor: pointer;
+    transition: border-color 120ms ease, box-shadow 120ms ease;
+  }
+  .tile:hover { border-color: #454c59; }
+  .tile.selected { box-shadow: 0 0 0 2px var(--accent); border-color: #3a465c; }
+  .tile.is-onair { border-color: var(--onair); }
+  .tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .thumb {
+    position: absolute; inset: 0;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+    background: #101318; color: #2f3642;
+  }
+  .thumb .mono { font: 600 24px/1 "Cascadia Code", Consolas, ui-monospace, monospace; color: #333b48; letter-spacing: 0.02em; }
+  .thumb .cap { font-size: 9px; letter-spacing: 0.14em; text-transform: uppercase; color: #2c333e; }
+  .tile.is-onair .thumb { background: #171014; }
+
+  .tile-head {
+    position: absolute; top: 7px; left: 7px; right: 7px;
+    display: flex; align-items: center; gap: 5px; min-width: 0;
+  }
+  .slot {
+    flex: none; font: 700 9px/1 "Cascadia Code", Consolas, ui-monospace, monospace;
+    letter-spacing: 0.05em; color: #eaf2ff;
+    background: #23446e; border: 1px solid #2f5b93; border-radius: 4px; padding: 3px 5px;
+  }
+  .slot.none { background: #2a2f38; border-color: #3a404b; color: var(--dim); }
+  .nm {
+    min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-size: 12px; font-weight: 600;
+  }
+  .stats {
+    margin-left: auto; flex: none; white-space: nowrap;
+    font: 10px/1 "Cascadia Code", Consolas, ui-monospace, monospace; color: #c4ccd8;
+    background: rgba(0, 0, 0, 0.55); border-radius: 4px; padding: 3px 5px;
+  }
+  .stats.bad { background: #4a1717; color: #ffc4c4; }
+
+  .tile-badges {
+    position: absolute; top: 32px; left: 7px; right: 7px;
+    display: flex; flex-wrap: wrap; gap: 4px;
+  }
+  .badge {
+    display: none; align-items: center;
+    font-size: 9px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase;
+    padding: 2px 5px; border-radius: 4px; border: 1px solid transparent;
+  }
+  .badge.on { background: rgba(239, 68, 68, 0.2); color: #ffbcbc; border-color: #79302f; }
+  .badge.mut { background: rgba(245, 158, 11, 0.16); color: #ffd69a; border-color: #7a5215; }
+  .badge.cam { background: rgba(245, 158, 11, 0.16); color: #ffd69a; border-color: #7a5215; }
+  .badge.hid { background: rgba(148, 163, 184, 0.16); color: #cbd5e1; border-color: #4a5262; }
+  .badge.hl { background: rgba(234, 179, 8, 0.16); color: #ffe28a; border-color: #7a6115; }
+  .tile.is-onair .badge.on,
+  .tile.is-muted .badge.mut,
+  .tile.is-camoff .badge.cam,
+  .tile.is-hidden .badge.hid,
+  .tile.is-highlight .badge.hl { display: inline-flex; }
+
+  .tile-actions {
+    position: absolute; bottom: 7px; right: 7px;
+    display: flex; align-items: center; gap: 4px;
+    opacity: 0; transform: translateY(4px);
+    transition: opacity 120ms ease, transform 120ms ease;
+  }
+  .tile:hover .tile-actions,
+  .tile:focus-within .tile-actions { opacity: 1; transform: none; }
+  @media (hover: none) { .tile-actions { opacity: 1; transform: none; } }
+
+  /* ---- Details ---- */
+  .details {
+    margin-top: 8px; background: var(--panel);
+    border: 1px solid var(--line); border-radius: 10px; overflow: hidden;
+  }
+  .details-head {
+    display: flex; align-items: center; gap: 8px;
+    padding: 7px 12px; border-bottom: 1px solid var(--line);
+  }
+  .details-head h2 { margin: 0; font-size: 12px; font-weight: 600; color: var(--dim); }
+  .details-head .hint { color: var(--faint); font-size: 11px; margin-left: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { padding: 6px 12px; text-align: left; border-bottom: 1px solid #2a2f37; white-space: nowrap; }
+  tr:last-child td { border-bottom: 0; }
+  th { color: var(--faint); font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; font-weight: 700; }
+  td.num { font-family: "Cascadia Code", Consolas, ui-monospace, monospace; color: #c4ccd8; }
+  .health { display: inline-flex; align-items: center; gap: 5px; }
+  .health i { width: 6px; height: 6px; border-radius: 50%; }
+  .health.good i { background: var(--ok); }
+  .health.fair i { background: var(--warn); }
+  .health.poor i { background: var(--danger); }
+
+  /* ---- Menus / popovers ---- */
+  .mw { position: relative; display: inline-flex; }
+  .menu, .popover {
+    position: absolute; z-index: 40; top: calc(100% + 6px); left: 0;
+    background: #252a33; border: 1px solid var(--line-2); border-radius: 8px;
+    padding: 4px; box-shadow: 0 14px 34px rgba(0, 0, 0, 0.5);
+  }
+  .menu.right, .popover.right { left: auto; right: 0; }
+  .menu { min-width: 222px; }
+  .menu button {
+    display: flex; align-items: center; gap: 8px; width: 100%;
+    height: 30px; padding: 0 8px; background: none; border: 0; border-radius: 6px;
+    color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+  }
+  .menu button:hover, .menu button:focus-visible { background: var(--panel-3); outline: none; }
+  .menu button[aria-checked="true"] { color: #dbeafe; }
+  .menu .check { margin-left: auto; color: var(--accent); opacity: 0; }
+  .menu button[aria-checked="true"] .check { opacity: 1; }
+  .menu .sep { height: 1px; background: var(--line); margin: 4px 2px; }
+  .menu .danger { color: #ff9b9b; }
+  .menu .danger:hover { background: #3a1b1b; }
+  .menu .cap, .popover .cap {
+    font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em;
+    color: var(--faint); padding: 6px 8px 4px; font-weight: 700;
+  }
+  .popover { padding: 8px; }
+  .layout-grid { display: grid; grid-template-columns: repeat(3, 66px); gap: 6px; }
+  .layout-opt {
+    display: flex; flex-direction: column; align-items: center; gap: 3px;
+    padding: 5px; background: var(--panel-2); border: 1px solid var(--line);
+    border-radius: 6px; cursor: pointer; color: var(--dim); font-size: 10px;
+  }
+  .layout-opt:hover { background: var(--panel-3); }
+  .layout-opt[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; color: var(--text); }
+  .mini { width: 58px; height: 33px; display: block; }
+  .mf { fill: #171a20; stroke: #3a404b; stroke-width: 1.5; }
+  .ms { fill: rgba(59, 130, 246, 0.55); stroke: #3b82f6; stroke-width: 1; }
+  .mt { fill: #9aa3b1; font: 700 12px "Segoe UI", sans-serif; }
+
+  /* ---- Dialog ---- */
+  dialog {
+    width: min(560px, 92vw); padding: 0;
+    background: var(--panel); color: var(--text);
+    border: 1px solid var(--line-2); border-radius: 12px;
+  }
+  dialog::backdrop { background: rgba(0, 0, 0, 0.58); }
+  .dlg-head { display: flex; align-items: center; gap: 8px; padding: 14px 16px 10px; }
+  .dlg-head h2 { margin: 0; font-size: 15px; }
+  .dlg-body { padding: 0 16px; color: var(--dim); font-size: 12px; }
+  .dlg-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px 16px; }
+  .audio-table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 8px; }
+  .audio-table th, .audio-table td { padding: 7px 6px; border-bottom: 1px solid #2a2f37; }
+  .audio-table input[type="range"] { width: 100%; accent-color: var(--accent); }
+
+  @media (max-width: 620px) {
+    .grp { flex: 1 1 100%; }
+    .grp + .grp { border-left: 0; border-top: 1px solid var(--line); }
+    .stage { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+    .details { overflow-x: auto; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * { transition: none !important; animation: none !important; }
+  }
+</style>
+</head>
+<body>
+<svg class="sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0"/><path d="M12 17.5V21"/><path d="M8.5 21h7"/></symbol>
+  <symbol id="i-mic-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0"/><path d="M12 17.5V21"/><path d="M8.5 21h7"/><path d="M3 3l18 18"/></symbol>
+  <symbol id="i-on-air" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2.4"/><path d="M8 8a5.6 5.6 0 0 0 0 8"/><path d="M16 8a5.6 5.6 0 0 1 0 8"/><path d="M4.8 4.8a10.2 10.2 0 0 0 0 14.4"/><path d="M19.2 4.8a10.2 10.2 0 0 1 0 14.4"/></symbol>
+  <symbol id="i-off-air" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2.4"/><path d="M8 8a5.6 5.6 0 0 0 0 8"/><path d="M16 8a5.6 5.6 0 0 1 0 8"/><path d="M4.8 4.8a10.2 10.2 0 0 0 0 14.4"/><path d="M19.2 4.8a10.2 10.2 0 0 1 0 14.4"/><path d="M3 3l18 18"/></symbol>
+  <symbol id="i-camera-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M15 10.5l6-3.2v9.4l-6-3.2"/><rect x="3" y="7" width="12" height="10" rx="2.4"/><path d="M3 3l18 18"/></symbol>
+  <symbol id="i-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M2.6 12S6.2 5.5 12 5.5 21.4 12 21.4 12 17.8 18.5 12 18.5 2.6 12 2.6 12z"/><circle cx="12" cy="12" r="3"/><path d="M3 3l18 18"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.4l2.7 5.4 6 .9-4.3 4.2 1 5.9L12 17l-5.4 2.8 1-5.9-4.3-4.2 6-.9z"/></symbol>
+  <symbol id="i-hash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 3L7.5 21"/><path d="M16.5 3l-2 18"/><path d="M3.5 9h17"/><path d="M2.5 15h17"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M10.5 13.5a4.6 4.6 0 0 0 6.5 0l2-2a4.6 4.6 0 0 0-6.5-6.5l-1.1 1.1"/><path d="M13.5 10.5a4.6 4.6 0 0 0-6.5 0l-2 2a4.6 4.6 0 0 0 6.5 6.5l1.1-1.1"/></symbol>
+  <symbol id="i-pencil" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l4.4-1 10-10a2.1 2.1 0 0 0-3-3l-10 10z"/><path d="M13.4 6.6l3.9 3.9"/></symbol>
+  <symbol id="i-user-minus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.4"/><path d="M2.6 20a6.6 6.6 0 0 1 12.8 0"/><path d="M16 10h5.4"/></symbol>
+  <symbol id="i-user-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.4"/><path d="M2.6 20a6.6 6.6 0 0 1 12.8 0"/><path d="M18.6 7v6"/><path d="M15.6 10h6"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 4.6l11.5 7.4-11.5 7.4z"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2.2"/></symbol>
+  <symbol id="i-headphones" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="14" width="4" height="6.2" rx="1.6"/><rect x="17" y="14" width="4" height="6.2" rx="1.6"/></symbol>
+  <symbol id="i-talkback" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 13v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="13" width="4" height="5.4" rx="1.6"/><path d="M19 18.5a5 5 0 0 1-5 2.7h-2.2"/><circle cx="10.6" cy="21.2" r="1.1"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-ellipsis" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/></symbol>
+  <symbol id="i-gauge" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3.6 16.5a8.4 8.4 0 0 1 16.8 0"/><path d="M12 16.5l4.4-4.6"/><circle cx="12" cy="16.5" r="1.2"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.6l8.6 4.3-8.6 4.3-8.6-4.3z"/><path d="M3.4 12.4l8.6 4.3 8.6-4.3"/><path d="M3.4 16.3l8.6 4.3 8.6-4.3"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4 4 10-10"/></symbol>
+  <symbol id="i-check-circle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.8"/><path d="M7.8 12.4l2.8 2.8 5.6-6"/></symbol>
+  <symbol id="i-record" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7.2"/><circle cx="12" cy="12" r="3"/></symbol>
+</svg>
+
+<div class="wrap">
+  <div class="doc">
+    <h1>VDO.Ninja Director dock — wireframe</h1>
+    <p>Structural reference · OBS dark · click tiles, menus and icons</p>
+  </div>
+
+  <main class="dock" id="dock">
+    <section class="bar-room" aria-label="Room controls">
+      <div class="grp grow">
+        <span class="glabel">Room</span>
+        <div class="row">
+          <input class="in in-room" id="roomName" value="friday-show" aria-label="Room name" />
+          <button class="btn btn-danger" id="roomBtn" title="Stop the room and disconnect">
+            <svg class="ic" aria-hidden="true"><use href="#i-stop"/></svg><span id="roomBtnText">Stop</span>
+          </button>
+          <span class="pill"><i></i>Live</span>
+        </div>
+      </div>
+
+      <div class="grp">
+        <span class="glabel">Output</span>
+        <div class="row">
+          <label class="chk" title="Output scene">
+            <svg class="ic" style="--icon-size:14px" aria-hidden="true"><use href="#i-layers"/></svg>
+            <span class="unit">Scene</span>
+            <select class="sel sel-scene" aria-label="Output scene">
+              <option>1</option><option>2</option><option>3</option><option>4</option>
+              <option>5</option><option>6</option><option>7</option><option>8</option>
+            </select>
+          </label>
+          <label class="chk" title="Room video bitrate">
+            <svg class="ic" style="--icon-size:14px" aria-hidden="true"><use href="#i-gauge"/></svg>
+            <input class="in in-bps" type="number" value="6000" step="250" aria-label="Room bitrate in kbps" />
+            <span class="unit">kbps</span>
+          </label>
+          <label class="chk"><input type="checkbox" checked /> Auto-add</label>
+        </div>
+      </div>
+
+      <div class="grp">
+        <span class="glabel">Share</span>
+        <div class="row">
+          <div class="mw">
+            <button class="btn" id="inviteBtn" data-menu="menu-invite" aria-haspopup="menu" aria-expanded="false">
+              <svg class="ic" aria-hidden="true"><use href="#i-user-plus"/></svg>Invite
+              <span class="caret">&#9662;</span>
+            </button>
+            <div class="menu" id="menu-invite" role="menu" hidden>
+              <button role="menuitem" data-close><svg class="ic" style="--icon-size:14px" aria-hidden="true"><use href="#i-user-plus"/></svg>Guest invite</button>
+              <button role="menuitem" data-close><svg class="ic" style="--icon-size:14px" aria-hidden="true"><use href="#i-pencil"/></svg>Guest invite with a name&hellip;</button>
+              <button role="menuitem" data-close><svg class="ic" style="--icon-size:14px" aria-hidden="true"><use href="#i-hash"/></svg>Guest invite with a stream ID&hellip;</button>
+              <div class="sep"></div>
+              <button role="menuitem" data-close><svg class="ic" style="--icon-size:14px" aria-hidden="true"><use href="#i-link"/></svg>Co-director link</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="grp">
+        <span class="glabel">Feed</span>
+        <div class="row">
+          <button class="btn btn-on" id="rfBtn" aria-pressed="false" title="Send OBS program audio to all guests">
+            <svg class="ic" aria-hidden="true"><use href="#i-headphones"/></svg>Return feed
+          </button>
+          <button class="btn" id="tbBtn" title="Hold to talk to all guests">
+            <svg class="ic" aria-hidden="true"><use href="#i-talkback"/></svg>Talkback
+          </button>
+        </div>
+      </div>
+
+      <div class="grp" style="justify-content:flex-end">
+        <div class="row">
+          <div class="mw">
+            <button class="btn btn-icon" id="globalBtn" data-menu="menu-global" aria-haspopup="menu" aria-expanded="false" aria-label="More options" title="More options">
+              <svg class="ic" aria-hidden="true"><use href="#i-ellipsis"/></svg>
+            </button>
+            <div class="menu right" id="menu-global" role="menu" hidden>
+              <button role="menuitem" data-close><svg class="ic" style="--icon-size:14px" aria-hidden="true"><use href="#i-gear"/></svg>Settings&hellip;</button>
+              <button role="menuitem" data-close><svg class="ic" style="--icon-size:14px" aria-hidden="true"><use href="#i-grid"/></svg>Room management</button>
+              <button role="menuitem" data-close><svg class="ic" style="--icon-size:14px" aria-hidden="true"><use href="#i-record"/></svg>ISO recording&hellip;</button>
+              <button role="menuitem" data-close><svg class="ic" style="--icon-size:14px" aria-hidden="true"><use href="#i-check-circle"/></svg>Preflight check</button>
+              <div class="sep"></div>
+              <button role="menuitem" id="detailsItem" aria-checked="true"><svg class="ic" style="--icon-size:14px" aria-hidden="true"><use href="#i-layers"/></svg>Details table<span class="check"><svg class="ic" style="--icon-size:13px" aria-hidden="true"><use href="#i-check"/></svg></span></button>
+              <button role="menuitem" data-close><svg class="ic" style="--icon-size:14px" aria-hidden="true"><use href="#i-eye-off"/></svg>Hide Director page</button>
+              <div class="sep"></div>
+              <button role="menuitem" id="audioItem"><svg class="ic" style="--icon-size:14px" aria-hidden="true"><use href="#i-mic"/></svg>Guest audio&hellip;</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="bar-ctx" aria-label="Selected guest actions">
+      <div class="selinfo"><strong id="selCount">0 selected</strong><span>Guest actions</span></div>
+      <div class="ctx-actions">
+        <button class="btn" id="ctxMic"><svg class="ic" aria-hidden="true"><use href="#i-mic"/></svg><span>Mute</span></button>
+        <button class="btn" id="ctxAir"><svg class="ic" aria-hidden="true"><use href="#i-on-air"/></svg><span>On air</span></button>
+        <div class="mw">
+          <button class="btn btn-icon" id="ctxMore" data-menu="menu-ctx" aria-haspopup="menu" aria-expanded="false" aria-label="More guest actions">
+            <svg class="ic" aria-hidden="true"><use href="#i-ellipsis"/></svg>
+          </button>
+          <div class="menu" id="menu-ctx" role="menu" hidden>
+            <button role="menuitem" data-tile="blind"><svg class="ic" style="--icon-size:14px" aria-hidden="true"><use href="#i-camera-off"/></svg>Camera off</button>
+            <button role="menuitem" data-tile="hide"><svg class="ic" style="--icon-size:14px" aria-hidden="true"><use href="#i-eye-off"/></svg>Hide from room</button>
+            <button role="menuitem" data-tile="hl"><svg class="ic" style="--icon-size:14px" aria-hidden="true"><use href="#i-star"/></svg>Highlight</button>
+            <div class="sep"></div>
+            <button role="menuitem" data-close><svg class="ic" style="--icon-size:14px" aria-hidden="true"><use href="#i-hash"/></svg>Copy stream ID</button>
+            <button role="menuitem" data-close><svg class="ic" style="--icon-size:14px" aria-hidden="true"><use href="#i-link"/></svg>Copy solo link</button>
+            <button role="menuitem" data-close><svg class="ic" style="--icon-size:14px" aria-hidden="true"><use href="#i-pencil"/></svg>Rename&hellip;</button>
+            <div class="sep"></div>
+            <button role="menuitem" class="danger" data-tile="kick"><svg class="ic" style="--icon-size:14px" aria-hidden="true"><use href="#i-user-minus"/></svg>Kick from room</button>
+          </div>
+        </div>
+      </div>
+      <div class="spacer"></div>
+      <div class="ctx-end">
+        <div class="mw">
+          <button class="btn" id="layoutBtn" data-menu="pop-layout" aria-haspopup="true" aria-expanded="false" title="Choose the mixer layout">
+            <svg class="ic" aria-hidden="true"><use href="#i-grid"/></svg>Layout<span id="layName" class="unit">Auto</span>
+            <span class="caret">&#9662;</span>
+          </button>
+          <div class="popover right" id="pop-layout" role="dialog" aria-label="Layout" hidden>
+            <div class="cap">Mixer layout</div>
+            <div class="layout-grid" id="layoutGrid">
+              <button class="layout-opt" data-layout="Auto" aria-pressed="true"><svg class="mini" viewBox="0 0 64 36"><rect class="mf" x="1" y="1" width="62" height="34" rx="4"/><text class="mt" x="32" y="22" text-anchor="middle">A</text></svg>Auto</button>
+              <button class="layout-opt" data-layout="1"><svg class="mini" viewBox="0 0 64 36"><rect class="mf" x="1" y="1" width="62" height="34" rx="4"/><rect class="ms" x="6" y="6" width="52" height="24" rx="2"/></svg>1</button>
+              <button class="layout-opt" data-layout="2"><svg class="mini" viewBox="0 0 64 36"><rect class="mf" x="1" y="1" width="62" height="34" rx="4"/><rect class="ms" x="6" y="6" width="52" height="24" rx="2"/></svg>2</button>
+              <button class="layout-opt" data-layout="3"><svg class="mini" viewBox="0 0 64 36"><rect class="mf" x="1" y="1" width="62" height="34" rx="4"/><rect class="ms" x="6" y="6" width="52" height="24" rx="2"/></svg>3</button>
+              <button class="layout-opt" data-layout="4"><svg class="mini" viewBox="0 0 64 36"><rect class="mf" x="1" y="1" width="62" height="34" rx="4"/><rect class="ms" x="6" y="6" width="52" height="24" rx="2"/></svg>4</button>
+              <button class="layout-opt" data-layout="5"><svg class="mini" viewBox="0 0 64 36"><rect class="mf" x="1" y="1" width="62" height="34" rx="4"/><rect class="ms" x="5" y="6" width="25" height="24" rx="2"/><rect class="ms" x="34" y="6" width="25" height="24" rx="2"/></svg>5</button>
+              <button class="layout-opt" data-layout="6"><svg class="mini" viewBox="0 0 64 36"><rect class="mf" x="1" y="1" width="62" height="34" rx="4"/><rect class="ms" x="5" y="6" width="41" height="24" rx="2"/><rect class="ms" x="49" y="20" width="10" height="10" rx="1.5"/></svg>6</button>
+              <button class="layout-opt" data-layout="7"><svg class="mini" viewBox="0 0 64 36"><rect class="mf" x="1" y="1" width="62" height="34" rx="4"/><rect class="ms" x="5" y="5" width="25" height="12" rx="1.5"/><rect class="ms" x="34" y="5" width="25" height="12" rx="1.5"/><rect class="ms" x="5" y="20" width="25" height="11" rx="1.5"/><rect class="ms" x="34" y="20" width="25" height="11" rx="1.5"/></svg>7</button>
+              <button class="layout-opt" data-layout="8"><svg class="mini" viewBox="0 0 64 36"><rect class="mf" x="1" y="1" width="62" height="34" rx="4"/><rect class="ms" x="5" y="5" width="36" height="26" rx="2"/><rect class="ms" x="45" y="5" width="14" height="7.5" rx="1.5"/><rect class="ms" x="45" y="14.2" width="14" height="7.5" rx="1.5"/><rect class="ms" x="45" y="23.5" width="14" height="7.5" rx="1.5"/></svg>8</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="stage" id="stage" aria-label="Guests">
+      <article class="tile selected is-onair" tabindex="0" role="button" aria-pressed="true" data-id="maya" data-name="Maya Chen">
+        <div class="thumb"><span class="mono">MC</span><span class="cap">Live preview</span></div>
+        <div class="tile-head">
+          <span class="slot">SLOT 1</span>
+          <span class="nm" title="Maya Chen">Maya Chen</span>
+          <span class="stats">1600k &middot; 1080p</span>
+        </div>
+        <div class="tile-badges">
+          <span class="badge on">On air</span><span class="badge mut">Muted</span>
+          <span class="badge cam">Cam off</span><span class="badge hid">Hidden</span><span class="badge hl">Highlight</span>
+        </div>
+        <div class="tile-actions">
+          <button class="btn btn-sm" data-act="mic"><svg class="ic" aria-hidden="true"><use href="#i-mic"/></svg>Mute</button>
+          <button class="btn btn-sm" data-act="air"><svg class="ic" aria-hidden="true"><use href="#i-on-air"/></svg>Off air</button>
+          <button class="btn btn-sm btn-icon" data-act="more" aria-label="More actions for Maya Chen"><svg class="ic" aria-hidden="true"><use href="#i-ellipsis"/></svg></button>
+        </div>
+      </article>
+
+      <article class="tile selected is-muted" tabindex="0" role="button" aria-pressed="true" data-id="jonas" data-name="Jonas Weber">
+        <div class="thumb"><span class="mono">JW</span><span class="cap">Live preview</span></div>
+        <div class="tile-head">
+          <span class="slot">SLOT 2</span>
+          <span class="nm" title="Jonas Weber">Jonas Weber</span>
+          <span class="stats">900k &middot; 720p</span>
+        </div>
+        <div class="tile-badges">
+          <span class="badge on">On air</span><span class="badge mut">Muted</span>
+          <span class="badge cam">Cam off</span><span class="badge hid">Hidden</span><span class="badge hl">Highlight</span>
+        </div>
+        <div class="tile-actions">
+          <button class="btn btn-sm" data-act="mic"><svg class="ic" aria-hidden="true"><use href="#i-mic-off"/></svg>Unmute</button>
+          <button class="btn btn-sm" data-act="air"><svg class="ic" aria-hidden="true"><use href="#i-off-air"/></svg>On air</button>
+          <button class="btn btn-sm btn-icon" data-act="more" aria-label="More actions for Jonas Weber"><svg class="ic" aria-hidden="true"><use href="#i-ellipsis"/></svg></button>
+        </div>
+      </article>
+
+      <article class="tile is-onair is-camoff" tabindex="0" role="button" aria-pressed="false" data-id="priya" data-name="Priya Nair">
+        <div class="thumb"><span class="mono">PN</span><span class="cap">Live preview</span></div>
+        <div class="tile-head">
+          <span class="slot">SLOT 3</span>
+          <span class="nm" title="Priya Nair">Priya Nair</span>
+          <span class="stats">2400k &middot; 1080p</span>
+        </div>
+        <div class="tile-badges">
+          <span class="badge on">On air</span><span class="badge mut">Muted</span>
+          <span class="badge cam">Cam off</span><span class="badge hid">Hidden</span><span class="badge hl">Highlight</span>
+        </div>
+        <div class="tile-actions">
+          <button class="btn btn-sm" data-act="mic"><svg class="ic" aria-hidden="true"><use href="#i-mic"/></svg>Mute</button>
+          <button class="btn btn-sm" data-act="air"><svg class="ic" aria-hidden="true"><use href="#i-on-air"/></svg>Off air</button>
+          <button class="btn btn-sm btn-icon" data-act="more" aria-label="More actions for Priya Nair"><svg class="ic" aria-hidden="true"><use href="#i-ellipsis"/></svg></button>
+        </div>
+      </article>
+
+      <article class="tile is-onair is-hidden" tabindex="0" role="button" aria-pressed="false" data-id="sam" data-name="Sam Okafor">
+        <div class="thumb"><span class="mono">SO</span><span class="cap">Live preview</span></div>
+        <div class="tile-head">
+          <span class="slot">SLOT 4</span>
+          <span class="nm" title="Sam Okafor">Sam Okafor</span>
+          <span class="stats">1200k &middot; 720p</span>
+        </div>
+        <div class="tile-badges">
+          <span class="badge on">On air</span><span class="badge mut">Muted</span>
+          <span class="badge cam">Cam off</span><span class="badge hid">Hidden</span><span class="badge hl">Highlight</span>
+        </div>
+        <div class="tile-actions">
+          <button class="btn btn-sm" data-act="mic"><svg class="ic" aria-hidden="true"><use href="#i-mic"/></svg>Mute</button>
+          <button class="btn btn-sm" data-act="air"><svg class="ic" aria-hidden="true"><use href="#i-on-air"/></svg>Off air</button>
+          <button class="btn btn-sm btn-icon" data-act="more" aria-label="More actions for Sam Okafor"><svg class="ic" aria-hidden="true"><use href="#i-ellipsis"/></svg></button>
+        </div>
+      </article>
+
+      <article class="tile" tabindex="0" role="button" aria-pressed="false" data-id="lena" data-name="Lena Ortiz">
+        <div class="thumb"><span class="mono">LO</span><span class="cap">Live preview</span></div>
+        <div class="tile-head">
+          <span class="slot">SLOT 5</span>
+          <span class="nm" title="Lena Ortiz">Lena Ortiz</span>
+          <span class="stats bad">640k &middot; 480p</span>
+        </div>
+        <div class="tile-badges">
+          <span class="badge on">On air</span><span class="badge mut">Muted</span>
+          <span class="badge cam">Cam off</span><span class="badge hid">Hidden</span><span class="badge hl">Highlight</span>
+        </div>
+        <div class="tile-actions">
+          <button class="btn btn-sm" data-act="mic"><svg class="ic" aria-hidden="true"><use href="#i-mic"/></svg>Mute</button>
+          <button class="btn btn-sm" data-act="air"><svg class="ic" aria-hidden="true"><use href="#i-off-air"/></svg>On air</button>
+          <button class="btn btn-sm btn-icon" data-act="more" aria-label="More actions for Lena Ortiz"><svg class="ic" aria-hidden="true"><use href="#i-ellipsis"/></svg></button>
+        </div>
+      </article>
+
+      <article class="tile" tabindex="0" role="button" aria-pressed="false" data-id="theo" data-name="Theo Park">
+        <div class="thumb"><span class="mono">TP</span><span class="cap">Live preview</span></div>
+        <div class="tile-head">
+          <span class="slot none">NO SLOT</span>
+          <span class="nm" title="Theo Park">Theo Park</span>
+          <span class="stats">&mdash;</span>
+        </div>
+        <div class="tile-badges">
+          <span class="badge on">On air</span><span class="badge mut">Muted</span>
+          <span class="badge cam">Cam off</span><span class="badge hid">Hidden</span><span class="badge hl">Highlight</span>
+        </div>
+        <div class="tile-actions">
+          <button class="btn btn-sm" data-act="mic"><svg class="ic" aria-hidden="true"><use href="#i-mic"/></svg>Mute</button>
+          <button class="btn btn-sm" data-act="air"><svg class="ic" aria-hidden="true"><use href="#i-off-air"/></svg>On air</button>
+          <button class="btn btn-sm btn-icon" data-act="more" aria-label="More actions for Theo Park"><svg class="ic" aria-hidden="true"><use href="#i-ellipsis"/></svg></button>
+        </div>
+      </article>
+    </section>
+
+    <section class="details" id="details" aria-label="Guest details">
+      <div class="details-head">
+        <h2>Details</h2>
+        <span class="hint">Telemetry only &middot; no actions</span>
+        <button class="btn btn-sm" id="hideDetails" style="margin-left:8px">Hide</button>
+      </div>
+      <table>
+        <thead>
+          <tr><th>Guest</th><th>Tally</th><th>Slot</th><th>Bitrate</th><th>Resolution</th><th>Health</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Maya Chen</td><td>Live</td><td class="num">1</td><td class="num">1600 kbps</td><td class="num">1920&times;1080</td><td><span class="health good"><i></i>Good</span></td></tr>
+          <tr><td>Jonas Weber</td><td>Off</td><td class="num">2</td><td class="num">900 kbps</td><td class="num">1280&times;720</td><td><span class="health fair"><i></i>Fair</span></td></tr>
+          <tr><td>Priya Nair</td><td>Live</td><td class="num">3</td><td class="num">2400 kbps</td><td class="num">1920&times;1080</td><td><span class="health good"><i></i>Good</span></td></tr>
+          <tr><td>Sam Okafor</td><td>Live</td><td class="num">4</td><td class="num">1200 kbps</td><td class="num">1280&times;720</td><td><span class="health good"><i></i>Good</span></td></tr>
+          <tr><td>Lena Ortiz</td><td>Off</td><td class="num">5</td><td class="num">640 kbps</td><td class="num">854&times;480</td><td><span class="health poor"><i></i>Poor</span></td></tr>
+          <tr><td>Theo Park</td><td>Off</td><td class="num">&mdash;</td><td class="num">&mdash;</td><td class="num">&mdash;</td><td><span class="health fair"><i></i>Fair</span></td></tr>
+        </tbody>
+      </table>
+    </section>
+  </main>
+</div>
+
+<dialog id="audioDlg" aria-label="Guest audio">
+  <div class="dlg-head">
+    <svg class="ic" style="--icon-size:18px" aria-hidden="true"><use href="#i-mic"/></svg>
+    <h2>Guest audio (OBS sources)</h2>
+  </div>
+  <div class="dlg-body">
+    <p style="margin:0 0 6px">Volume, local mute and listen change the OBS guest sources, not the guest's microphone.</p>
+    <table class="audio-table">
+      <thead><tr><th>Guest</th><th>Volume</th><th>Monitor</th><th>Listen</th></tr></thead>
+      <tbody>
+        <tr><td>Maya Chen</td><td><input type="range" value="85" aria-label="Maya Chen volume" /></td><td><input type="checkbox" aria-label="Monitor Maya Chen" /></td><td><button class="btn btn-sm" aria-pressed="false">Listen</button></td></tr>
+        <tr><td>Jonas Weber</td><td><input type="range" value="70" aria-label="Jonas Weber volume" /></td><td><input type="checkbox" aria-label="Monitor Jonas Weber" /></td><td><button class="btn btn-sm" aria-pressed="false">Listen</button></td></tr>
+        <tr><td>Priya Nair</td><td><input type="range" value="100" aria-label="Priya Nair volume" /></td><td><input type="checkbox" aria-label="Monitor Priya Nair" /></td><td><button class="btn btn-sm" aria-pressed="false">Listen</button></td></tr>
+        <tr><td>Sam Okafor</td><td><input type="range" value="90" aria-label="Sam Okafor volume" /></td><td><input type="checkbox" aria-label="Monitor Sam Okafor" /></td><td><button class="btn btn-sm" aria-pressed="false">Listen</button></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="dlg-foot">
+    <button class="btn" id="audioClose">Close</button>
+  </div>
+</dialog>
+
+<script>
+(() => {
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+
+  const dock = $('#dock');
+  const stage = $('#stage');
+  const tiles = () => $$('.tile', stage);
+
+  const state = {
+    selected: new Set(['maya', 'jonas'])
+  };
+
+  const tileById = (id) => $(`.tile[data-id="${id}"]`, stage);
+
+  /* Menus */
+  const closeMenus = (except) => {
+    $$('.menu, .popover').forEach((m) => { if (m !== except) m.hidden = true; });
+    $$('[data-menu]').forEach((b) => b.setAttribute('aria-expanded', 'false'));
+  };
+  $$('[data-menu]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const m = document.getElementById(btn.dataset.menu);
+      if (!m) return;
+      const willOpen = m.hidden;
+      closeMenus(m);
+      m.hidden = !willOpen;
+      btn.setAttribute('aria-expanded', String(willOpen));
+    });
+  });
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('.mw')) closeMenus();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeMenus();
+  });
+  $$('[data-close]').forEach((b) => b.addEventListener('click', () => closeMenus()));
+
+  /* Selection + state */
+  const isOnAir = (t) => t.classList.contains('is-onair');
+  const setPressed = (t) => t.setAttribute('aria-pressed', String(state.selected.has(t.dataset.id)));
+
+  const updateAirButton = (t) => {
+    const btn = $('[data-act="air"]', t);
+    if (!btn) return;
+    const on = isOnAir(t);
+    btn.innerHTML = on
+      ? '<svg class="ic" aria-hidden="true"><use href="#i-on-air"/></svg>Off air'
+      : '<svg class="ic" aria-hidden="true"><use href="#i-off-air"/></svg>On air';
+  };
+
+  const updateMicButton = (t) => {
+    const btn = $('[data-act="mic"]', t);
+    if (!btn) return;
+    const muted = t.classList.contains('is-muted');
+    btn.innerHTML = muted
+      ? '<svg class="ic" aria-hidden="true"><use href="#i-mic-off"/></svg>Unmute'
+      : '<svg class="ic" aria-hidden="true"><use href="#i-mic"/></svg>Mute';
+  };
+
+  const renderContext = () => {
+    const count = state.selected.size;
+    $('#selCount').textContent = count === 1 ? '1 selected' : count + ' selected';
+    const sel = tiles().filter((t) => state.selected.has(t.dataset.id));
+    const any = sel.length > 0;
+    const allMuted = any && sel.every((t) => t.classList.contains('is-muted'));
+    const allOn = any && sel.every((t) => isOnAir(t));
+
+    $('#ctxMic').disabled = !any;
+    $('#ctxAir').disabled = !any;
+    $('#ctxMore').disabled = !any;
+
+    $('#ctxMic').innerHTML = '<svg class="ic" aria-hidden="true"><use href="#i-' + (allMuted ? 'mic-off' : 'mic') + '"/></svg><span>' + (allMuted ? 'Unmute' : 'Mute') + '</span>';
+    $('#ctxAir').innerHTML = '<svg class="ic" aria-hidden="true"><use href="#i-' + (allOn ? 'on-air' : 'off-air') + '"/></svg><span>' + (allOn ? 'Off air' : 'On air') + '</span>';
+  };
+
+  const renderTiles = () => {
+    tiles().forEach((t) => {
+      t.classList.toggle('selected', state.selected.has(t.dataset.id));
+      setPressed(t);
+      updateMicButton(t);
+      updateAirButton(t);
+    });
+    renderContext();
+  };
+
+  const toggleSelect = (t) => {
+    const id = t.dataset.id;
+    if (state.selected.has(id)) state.selected.delete(id);
+    else state.selected.add(id);
+    renderTiles();
+  };
+
+  stage.addEventListener('click', (e) => {
+    const act = e.target.closest('[data-act]');
+    const tile = e.target.closest('.tile');
+    if (!tile) return;
+    if (act) {
+      e.stopPropagation();
+      handleTileAction(act.dataset.act, tile);
+      return;
+    }
+    toggleSelect(tile);
+  });
+
+  stage.addEventListener('keydown', (e) => {
+    const tile = e.target.closest('.tile');
+    if (!tile || e.target.closest('[data-act]')) return;
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      toggleSelect(tile);
+    }
+  });
+
+  const handleTileAction = (act, tile) => {
+    if (act === 'mic') {
+      tile.classList.toggle('is-muted');
+      updateMicButton(tile);
+      renderContext();
+    } else if (act === 'air') {
+      tile.classList.toggle('is-onair');
+      updateAirButton(tile);
+      renderContext();
+    } else if (act === 'more') {
+      state.selected = new Set([tile.dataset.id]);
+      renderTiles();
+      const menu = $('#menu-ctx');
+      closeMenus(menu);
+      menu.hidden = false;
+      $('#ctxMore').setAttribute('aria-expanded', 'true');
+    }
+  };
+
+  /* Context actions */
+  $('#ctxMic').addEventListener('click', () => {
+    const sel = tiles().filter((t) => state.selected.has(t.dataset.id));
+    const allMuted = sel.length > 0 && sel.every((t) => t.classList.contains('is-muted'));
+    sel.forEach((t) => t.classList.toggle('is-muted', !allMuted));
+    sel.forEach((t) => updateMicButton(t));
+    renderContext();
+  });
+
+  $('#ctxAir').addEventListener('click', () => {
+    const sel = tiles().filter((t) => state.selected.has(t.dataset.id));
+    const allOn = sel.length > 0 && sel.every((t) => isOnAir(t));
+    sel.forEach((t) => { t.classList.toggle('is-onair', !allOn); updateAirButton(t); });
+    renderContext();
+  });
+
+  $$('#menu-ctx [data-tile]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const act = btn.dataset.tile;
+      const sel = tiles().filter((t) => state.selected.has(t.dataset.id));
+      if (act === 'kick') {
+        sel.forEach((t) => t.remove());
+      } else if (act === 'blind') {
+        sel.forEach((t) => t.classList.toggle('is-camoff'));
+      } else if (act === 'hide') {
+        sel.forEach((t) => t.classList.toggle('is-hidden'));
+      } else if (act === 'hl') {
+        sel.forEach((t) => t.classList.toggle('is-highlight'));
+      }
+      state.selected = new Set();
+      renderTiles();
+      closeMenus();
+    });
+  });
+
+  /* Layout */
+  const layoutBtns = $$('#layoutGrid [data-layout]');
+  layoutBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      layoutBtns.forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+      $('#layName').textContent = btn.dataset.layout;
+      closeMenus();
+    });
+  });
+
+  /* Details */
+  const details = $('#details');
+  $('#detailsItem').addEventListener('click', () => {
+    details.hidden = !details.hidden;
+    $('#detailsItem').setAttribute('aria-checked', String(!details.hidden));
+    closeMenus();
+  });
+  $('#hideDetails').addEventListener('click', () => {
+    details.hidden = true;
+    $('#detailsItem').setAttribute('aria-checked', 'false');
+  });
+
+  /* Guest audio dialog */
+  const dlg = $('#audioDlg');
+  $$('.audio-table [aria-pressed]').forEach((b) => {
+    b.addEventListener('click', () => b.setAttribute('aria-pressed', String(b.getAttribute('aria-pressed') !== 'true')));
+  });
+  $('#audioItem').addEventListener('click', () => {
+    closeMenus();
+    if (typeof dlg.showModal === 'function') dlg.showModal();
+  });
+  $('#audioClose').addEventListener('click', () => dlg.close());
+
+  /* Feed toggles */
+  const rf = $('#rfBtn');
+  rf.addEventListener('click', () => rf.setAttribute('aria-pressed', String(rf.getAttribute('aria-pressed') !== 'true')));
+  const tb = $('#tbBtn');
+  const tbOn = () => tb.classList.add('btn-on'), tbOff = () => tb.classList.remove('btn-on');
+  tb.addEventListener('pointerdown', tbOn);
+  tb.addEventListener('pointerup', tbOff);
+  tb.addEventListener('pointerleave', tbOff);
+  tb.addEventListener('keydown', (e) => { if (e.key === ' ' || e.key === 'Enter') tbOn(); });
+  tb.addEventListener('keyup', (e) => { if (e.key === ' ' || e.key === 'Enter') tbOff(); });
+
+  /* Room button label (visual only) */
+  $('#roomBtn').addEventListener('click', () => {
+    const btn = $('#roomBtn');
+    const text = $('#roomBtnText');
+    const stopping = text.textContent === 'Stop';
+    text.textContent = stopping ? 'Start' : 'Stop';
+    $('use', btn).setAttribute('href', stopping ? '#i-play' : '#i-stop');
+    btn.classList.toggle('btn-danger', !stopping);
+    btn.title = stopping ? 'Start the room' : 'Stop the room and disconnect';
+  });
+
+  renderTiles();
+})();
+</script>
+</body>
+</html>

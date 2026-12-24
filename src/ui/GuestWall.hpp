@@ -28,6 +28,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -76,6 +77,8 @@ public:
     std::vector<std::string> guestIds() const;
     /// Set the in-output state of one tile (red border) without sending a command.
     void setOnAir(const std::string& streamId, bool onAir);
+    /// Mirror the shared selection (stream IDs) onto the tiles.
+    void setSelectedIds(const std::vector<std::string>& ids);
     int guestCount() const;
 
     QPaintEngine* paintEngine() const override { return nullptr; }
@@ -99,6 +102,8 @@ signals:
     void hideRequested(const std::string& streamId, bool hide);
     /// The user gave a guest a new label.
     void renameRequested(const std::string& streamId, const std::string& label);
+    /// The user clicked a tile body and changed the selection.
+    void selectionChanged(const std::vector<std::string>& ids);
     void countChanged(int count);
 
 protected:
@@ -111,10 +116,15 @@ protected:
     void leaveEvent(QEvent* event) override;
 
 private:
+    /// The three tile overlay buttons. All other actions live in the More menu.
     enum Button {
-        BtnMute = 0, BtnBlind, BtnOnAir, BtnHide, BtnKick,
-        BtnHighlight, BtnCopyId, BtnCopySolo, BtnRename,
+        BtnMute = 0, BtnOnAir, BtnMore,
         BtnCount
+    };
+    /// Tile actions that are not drawn as buttons (More menu and clicks).
+    enum Action {
+        ActionBlind = 100, ActionHide, ActionKick, ActionHighlight,
+        ActionCopyId, ActionCopySolo, ActionRename
     };
 
     struct Tile {
@@ -142,6 +152,8 @@ private:
     void paintOverlay(Tile& tile, bool hovered, int hoverButton,
                       bool dragged, bool dropTarget);
     void openSlotMenu(const GuestTileState& state);
+    void openMoreMenu(const GuestTileState& state);
+    void runTileAction(int action, const GuestTileState& state);
     void flushGraphics();
 
     static QRect buttonRect(const QSize& tile, int button);
@@ -156,6 +168,7 @@ private:
     bool videoEnabled_ = true;
     int hoverTile_ = -1;
     int hoverButton_ = -1;
+    std::set<std::string> selectedIds_;  ///< Shared selection, by stream ID
 
     // Drag state: press a tile body, move to another tile, drop to swap slots.
     int pressTile_ = -1;

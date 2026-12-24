@@ -123,7 +123,7 @@ is red when in the output or program scene, otherwise off.
 
 **Guest audio...** acts on OBS guest sources (the `Guest Video Feed` source in a
 scene), not on VDO.Ninja. Add the guest feed to a scene first. A guest without
-an OBS guest source keeps Volume, Local mute and Listen disabled.
+an OBS guest source keeps Volume, Mute in OBS and Listen disabled.
 
 **Listen** sets OBS monitoring to Monitor Only and is guarded to one guest at a
 time: turning Listen on for guest B turns Monitor Only off on every other guest
@@ -131,7 +131,7 @@ source. The dialog is a snapshot from when it opened, so the other rows still
 show Listen as on until you close and reopen it. Select an audio monitoring
 device in OBS Settings > Audio first. Monitoring only changes OBS output, and
 the guest is still heard in the show mix. If Return Feed is on while any guest
-source is set to Monitor Only, **Check...** adds a warning because that is a
+source is set to Monitor Only, **Preflight check** adds a warning because that is a
 common local feedback path.
 
 ### Active speaker does not highlight the guest
@@ -193,17 +193,16 @@ These are recorded as found while documenting. They were last reviewed against 1
 
 1. **`guestOnAirToggled` is unused.**
    The details table no longer has an On/Air button: scene membership is
-   handled by the Guest tiles (Add/Remove) and the Add all / Remove all
-   buttons, which call `sendSceneMembershipCommand` directly. The
+   handled by the Guest tiles (On air/Off air) and the Put all on air / Take
+   all off air menu items, which call `sendSceneMembershipCommand` directly. The
    `guestOnAirToggled` signal and `DirectorDock::onGuestOnAirToggled` remain,
    but nothing emits the signal, so the connection in `plugin-main.cpp` is
    inactive. Scene membership still works through the paths above.
 
-2. **The Slot button in the details table tracks server state.**
-   The Slot column toggles between `No slot` and `Slot 1` through
-   `sendSetSlotCommand`. Its label is updated from the polled `slot` value in
-   `RoomStateManager`, so it reflects the room state rather than a local
-   toggle.
+2. **The details table is read-only.**
+   The table has no buttons. The Slot column shows `No slot` or `Slot N` from
+   the polled `slot` value in `RoomStateManager`. To change a slot, use the slot
+   badge on the guest tile.
 
 3. **`refreshGuestTable()` is not called anywhere.**
    The table is updated row by row through `onGuestJoined`, `onGuestLeft` and

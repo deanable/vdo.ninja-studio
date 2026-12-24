@@ -31,8 +31,12 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPushButton>
 #include <QToolTip>
+#include <QWidgetAction>
 #include <QWindow>
+
+#include "ui/DockIcons.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -291,6 +295,7 @@ void GuestWall::removeGuest(const std::string& streamId) {
         dragTile_ = -1;
         dragTarget_ = -1;
         dragging_ = false;
+        selectedIds_.erase(streamId);
         count = static_cast<int>(tiles_.size());
         relayout();
         repaintOverlays();
@@ -316,6 +321,16 @@ void GuestWall::setOnAir(const std::string& streamId, bool onAir) {
             tile->state.onAir = onAir;
             tile->dirty = true;
         }
+    }
+    repaintOverlays();
+}
+
+void GuestWall::setSelectedIds(const std::vector<std::string>& ids) {
+    std::lock_guard<std::mutex> guard(lock_);
+    selectedIds_.clear();
+    selectedIds_.insert(ids.begin(), ids.end());
+    for (auto& tile : tiles_) {
+        tile->dirty = true;
     }
     repaintOverlays();
 }
@@ -508,15 +523,11 @@ void GuestWall::relayout() {
 QRect GuestWall::buttonRect(const QSize& tile, int button) {
     const int barH = std::max(26, tile.height() / 7);
     const int pad = std::max(3, barH / 8);
-    // Five buttons on the bottom row, four on the row above it.
-    const bool upperRow = button >= BtnHighlight;
-    const int col = upperRow ? button - BtnHighlight : button;
-    const int count = upperRow ? 4 : 5;
-    const int totalW = tile.width() - pad * (count + 1);
-    const int w = totalW / count;
-    const int row = upperRow ? 1 : 0;
-    const int y = tile.height() - barH * (row + 1) + pad / 2;
-    return QRect(pad + col * (w + pad), y, w, barH - pad);
+    // Three buttons on one row: Mute, On air, More.
+    const int totalW = tile.width() - pad * (BtnCount + 1);
+    const int w = totalW / BtnCount;
+    const int y = tile.height() - barH + pad / 2;
+    return QRect(pad + button * (w + pad), y, w, barH - pad);
 }
 
 void GuestWall::repaintOverlays() {
@@ -573,6 +584,18 @@ void GuestWall::paintOverlay(Tile& tile, bool hovered, int hoverButton,
         p.drawRect(QRect(border / 2, border / 2, size.width() - border, size.height() - border));
     }
 
+    // Selection border: blue, just inside the output border so both stay visible.
+    if (selectedIds_.count(tile.state.streamId)) {
+        const int outer = std::max(3, unit / 3);
+        const int sel = std::max(3, unit / 4);
+        QPen pen(QColor(70, 150, 255));
+        pen.setWidth(sel);
+        p.setPen(pen);
+        p.setBrush(Qt::NoBrush);
+        const int inset = outer + sel / 2;
+        p.drawRect(QRect(inset, inset, size.width() - inset * 2, size.height() - inset * 2));
+    }
+
     // Drag feedback: dim the dragged tile, outline the drop target.
     if (dragged) {
         p.setPen(Qt::NoPen);
@@ -616,7 +639,7 @@ void GuestWall::paintOverlay(Tile& tile, bool hovered, int hoverButton,
         badgeX = r.right() + pad;
     };
     if (s.onAir) {
-        badge(QStringLiteral("IN OUTPUT"), QColor(210, 40, 40, 230));
+        badge(QStringLiteral("ON AIR"), QColor(210, 40, 40, 230));
     }
     if (s.featured) {
         badge(QStringLiteral("HIGHLIGHT"), QColor(170, 130, 0, 230));
@@ -642,12 +665,12 @@ void GuestWall::paintOverlay(Tile& tile, bool hovered, int hoverButton,
              Qt::white, stats);
     }
 
-    // Two-row toolbar along the bottom edge, only while the mouse is over the tile.
+    // Three-button toolbar along the bottom edge, only while the mouse is over the tile.
     if (hovered) {
         const int barH = std::max(26, size.height() / 7);
         p.setPen(Qt::NoPen);
         p.setBrush(QColor(0, 0, 0, 150));
-        p.drawRect(QRect(0, size.height() - barH * 2, size.width(), barH * 2));
+        p.drawRect(QRect(0, size.height() - barH, size.width(), barH));
 
         QFont barFont = small;
         barFont.setPixelSize(std::max(8, unit * 7 / 10));
@@ -655,26 +678,23 @@ void GuestWall::paintOverlay(Tile& tile, bool hovered, int hoverButton,
 
         const QString labels[BtnCount] = {
             s.muted ? QStringLiteral("Unmute") : QStringLiteral("Mute"),
-            s.blinded ? QStringLiteral("Unblind") : QStringLiteral("Blind"),
-            s.onAir ? QStringLiteral("Remove") : QStringLiteral("Add"),
-            s.hidden ? QStringLiteral("Unhide") : QStringLiteral("Hide"),
-            QStringLiteral("Kick"),
-            s.featured ? QStringLiteral("Unhighlight") : QStringLiteral("Highlight"),
-            QStringLiteral("Copy ID"),
-            QStringLiteral("Copy link"),
-            QStringLiteral("Rename")};
-        const bool active[BtnCount] = {s.muted, s.blinded, s.onAir, s.hidden, false,
-                                       s.featured, false, false, false};
+            s.onAir ? QStringLiteral("Off air") : QStringLiteral("On air"),
+            QStringLiteral("More")};
+        // The icon shows the current state: mic / mic-off, on-air / off-air.
+        const QString icons[BtnCount] = {
+            s.muted ? QStringLiteral("mic-off") : QStringLiteral("mic"),
+            s.onAir ? QStringLiteral("on-air") : QStringLiteral("off-air"),
+            QStringLiteral("ellipsis")};
+        const bool active[BtnCount] = {s.muted, s.onAir, false};
+        const QFontMetrics bfm(barFont);
+        const int iconPx = std::max(10, barFont.pixelSize() + 2);
+        const int iconGap = std::max(2, iconPx / 5);
 
         for (int b = 0; b < BtnCount; ++b) {
             QColor fill(60, 60, 60, 235);
-            if (b == BtnKick) {
-                fill = QColor(150, 35, 35, 235);
-            } else if (active[b]) {
+            if (active[b]) {
                 if (b == BtnOnAir) {
                     fill = QColor(210, 40, 40, 240);
-                } else if (b == BtnHighlight) {
-                    fill = QColor(170, 130, 0, 240);
                 } else {
                     fill = QColor(200, 120, 0, 240);
                 }
@@ -682,7 +702,27 @@ void GuestWall::paintOverlay(Tile& tile, bool hovered, int hoverButton,
             if (b == hoverButton) {
                 fill = fill.lighter(140);
             }
-            chip(buttonRect(size, b), fill, Qt::white, labels[b]);
+            const QRect r = buttonRect(size, b);
+            p.setPen(Qt::NoPen);
+            p.setBrush(fill);
+            p.drawRoundedRect(r, r.height() / 4.0, r.height() / 4.0);
+
+            // Icon and text on one centred row. The text stays if the button
+            // is too narrow for both.
+            const int textW = bfm.horizontalAdvance(labels[b]);
+            const bool showIcon = (iconPx + iconGap + textW) <= r.width() - 4;
+            const int contentW = showIcon ? iconPx + iconGap + textW : textW;
+            int x = r.left() + (r.width() - contentW) / 2;
+            if (showIcon) {
+                const QPixmap pm = DockIcons::pixmap(icons[b], iconPx, Qt::white);
+                if (!pm.isNull()) {
+                    p.drawPixmap(QPoint(x, r.top() + (r.height() - iconPx) / 2), pm);
+                }
+                x += iconPx + iconGap;
+            }
+            p.setPen(Qt::white);
+            p.drawText(QRect(x, r.top(), r.right() - x + 1, r.height()),
+                       Qt::AlignVCenter | Qt::AlignLeft, labels[b]);
         }
     }
 
@@ -907,10 +947,6 @@ void GuestWall::mousePressEvent(QMouseEvent* event) {
             tile.state.muted = !tile.state.muted;
             tile.dirty = true;
             repaintOverlays();
-        } else if (button == BtnHighlight) {
-            tile.state.featured = !tile.state.featured;
-            tile.dirty = true;
-            repaintOverlays();
         }
         // Hide and Blind change only when the page confirms the new state.
     }
@@ -919,31 +955,94 @@ void GuestWall::mousePressEvent(QMouseEvent* event) {
         openSlotMenu(state);
         return;
     }
+    if (button == BtnMore) {
+        openMoreMenu(state);
+        return;
+    }
+    runTileAction(button, state);
+}
 
-    switch (button) {
+void GuestWall::openMoreMenu(const GuestTileState& state) {
+    QMenu menu(this);
+    auto add = [&menu](int action, const QString& text, const QString& iconName) {
+        QAction* item = menu.addAction(text);
+        if (!iconName.isEmpty()) item->setIcon(DockIcons::icon(iconName));
+        item->setData(action);
+        return item;
+    };
+    add(ActionBlind, state.blinded ? tr("Camera on") : tr("Camera off"), QStringLiteral("camera-off"));
+    add(ActionHide, state.hidden ? tr("Show in room") : tr("Hide from room"), QStringLiteral("eye-off"));
+    add(ActionHighlight, state.featured ? tr("Unhighlight") : tr("Highlight"), QStringLiteral("star"));
+    menu.addSeparator();
+    add(ActionCopyId, tr("Copy stream ID"), QStringLiteral("hash"));
+    add(ActionCopySolo, tr("Copy solo link"), QStringLiteral("link"));
+    add(ActionRename, tr("Rename\u2026"), QStringLiteral("pencil"));
+    menu.addSeparator();
+
+    // Kick is destructive: red text and red icon, alone below a separator. It asks first.
+    int pending = -1;
+    auto* kickAction = new QWidgetAction(&menu);
+    auto* kickButton = new QPushButton(tr("Kick from room"), &menu);
+    kickButton->setIcon(DockIcons::icon(QStringLiteral("user-minus"), 16,
+                                        QColor(QStringLiteral("#ff6b6b"))));
+    kickButton->setFlat(true);
+    kickButton->setFocusPolicy(Qt::NoFocus);
+    kickButton->setStyleSheet(QStringLiteral(
+        "QPushButton { color: #ff6b6b; font-weight: bold; text-align: left;"
+        " padding: 5px 24px 5px 12px; border: none; background: transparent; }"
+        "QPushButton:hover { background-color: #3a3a3a; }"));
+    kickAction->setData(ActionKick);
+    kickAction->setDefaultWidget(kickButton);
+    menu.addAction(kickAction);
+    connect(kickButton, &QPushButton::clicked, &menu, [&menu, &pending]() {
+        pending = ActionKick;
+        menu.close();
+    });
+
+    QAction* chosen = menu.exec(QCursor::pos());
+    const int action = pending >= 0 ? pending : (chosen ? chosen->data().toInt() : -1);
+    if (action >= 0) {
+        runTileAction(action, state);
+    }
+}
+
+void GuestWall::runTileAction(int action, const GuestTileState& state) {
+    switch (action) {
     case BtnMute:
         emit muteRequested(state.streamId, !state.muted);
-        break;
-    case BtnBlind:
-        emit blindRequested(state.streamId, !state.blinded);
         break;
     case BtnOnAir:
         emit onAirRequested(state.streamId, !state.onAir);
         break;
-    case BtnHide:
+    case ActionBlind:
+        emit blindRequested(state.streamId, !state.blinded);
+        break;
+    case ActionHide:
         emit hideRequested(state.streamId, !state.hidden);
         break;
-    case BtnHighlight:
+    case ActionHighlight: {
+        {
+            std::lock_guard<std::mutex> guard(lock_);
+            for (auto& tile : tiles_) {
+                if (tile->state.streamId == state.streamId) {
+                    tile->state.featured = !tile->state.featured;
+                    tile->dirty = true;
+                    break;
+                }
+            }
+            repaintOverlays();
+        }
         emit highlightRequested(state.streamId);
         break;
-    case BtnCopyId:
+    }
+    case ActionCopyId:
         QApplication::clipboard()->setText(QString::fromStdString(state.streamId));
         QToolTip::showText(QCursor::pos(), tr("Stream ID copied"), this);
         break;
-    case BtnCopySolo:
+    case ActionCopySolo:
         emit soloLinkRequested(state.streamId, state.label);
         break;
-    case BtnRename: {
+    case ActionRename: {
         bool ok = false;
         const QString current = QString::fromStdString(state.label);
         const QString text = QInputDialog::getText(this, tr("Rename guest"),
@@ -966,10 +1065,11 @@ void GuestWall::mousePressEvent(QMouseEvent* event) {
         }
         break;
     }
-    case BtnKick: {
+    case ActionKick: {
         const QString who = QString::fromStdString(state.label.empty() ? state.streamId : state.label);
-        if (QMessageBox::question(this, tr("Kick guest"),
-                                  tr("Remove %1 from the room?").arg(who)) == QMessageBox::Yes) {
+        if (QMessageBox::question(this, tr("Kick from room"),
+                                  tr("Kick %1 from the room?").arg(who),
+                                  QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes) {
             emit kickRequested(state.streamId);
         }
         break;
@@ -987,42 +1087,76 @@ void GuestWall::mouseReleaseEvent(QMouseEvent* event) {
     std::string idB;
     int slotA = 0;
     int slotB = 0;
+    bool clickedTile = false;
+    bool selectionChangedNow = false;
+    std::vector<std::string> newSelection;
     {
         std::lock_guard<std::mutex> guard(lock_);
         if (!dragging_) {
+            // A press and release on the tile body without a drag selects the guest.
+            clickedTile = true;
+            const int clicked = pressTile_;
             pressTile_ = -1;
             dragTile_ = -1;
             dragTarget_ = -1;
-            return;
+            if (clicked >= 0 && clicked < static_cast<int>(tiles_.size())) {
+                const std::string& id = tiles_[static_cast<size_t>(clicked)]->state.streamId;
+                const bool toggle = (event->modifiers() & Qt::ControlModifier) != 0;
+                if (!toggle) {
+                    selectedIds_.clear();
+                    selectedIds_.insert(id);
+                } else if (selectedIds_.count(id)) {
+                    selectedIds_.erase(id);
+                } else {
+                    selectedIds_.insert(id);
+                }
+                for (auto& tile : tiles_) {
+                    tile->dirty = true;
+                }
+                repaintOverlays();
+                for (const auto& tile : tiles_) {
+                    if (selectedIds_.count(tile->state.streamId)) {
+                        newSelection.push_back(tile->state.streamId);
+                    }
+                }
+                selectionChangedNow = true;
+            }
+        } else {
+            const int dragged = dragTile_;
+            const int target = dragTarget_;
+            if (dragged >= 0 && dragged != target &&
+                dragged < static_cast<int>(tiles_.size()) &&
+                target >= 0 && target < static_cast<int>(tiles_.size())) {
+                Tile& a = *tiles_[static_cast<size_t>(dragged)];
+                Tile& b = *tiles_[static_cast<size_t>(target)];
+                idA = a.state.streamId;
+                slotA = a.state.slot;
+                idB = b.state.streamId;
+                slotB = b.state.slot;
+                // Show the swapped slot numbers at once. The next poll corrects them.
+                a.state.slot = slotB;
+                b.state.slot = slotA;
+                a.dirty = true;
+                b.dirty = true;
+            }
+            if (dragTile_ >= 0 && dragTile_ < static_cast<int>(tiles_.size())) {
+                tiles_[static_cast<size_t>(dragTile_)]->dirty = true;
+            }
+            if (dragTarget_ >= 0 && dragTarget_ < static_cast<int>(tiles_.size())) {
+                tiles_[static_cast<size_t>(dragTarget_)]->dirty = true;
+            }
+            pressTile_ = -1;
+            dragTile_ = -1;
+            dragTarget_ = -1;
+            dragging_ = false;
+            repaintOverlays();
         }
-        const int dragged = dragTile_;
-        const int target = dragTarget_;
-        if (dragged >= 0 && dragged != target &&
-            dragged < static_cast<int>(tiles_.size()) &&
-            target >= 0 && target < static_cast<int>(tiles_.size())) {
-            Tile& a = *tiles_[static_cast<size_t>(dragged)];
-            Tile& b = *tiles_[static_cast<size_t>(target)];
-            idA = a.state.streamId;
-            slotA = a.state.slot;
-            idB = b.state.streamId;
-            slotB = b.state.slot;
-            // Show the swapped slot numbers at once. The next poll corrects them.
-            a.state.slot = slotB;
-            b.state.slot = slotA;
-            a.dirty = true;
-            b.dirty = true;
+    }
+    if (clickedTile) {
+        if (selectionChangedNow) {
+            emit selectionChanged(newSelection);
         }
-        if (dragTile_ >= 0 && dragTile_ < static_cast<int>(tiles_.size())) {
-            tiles_[static_cast<size_t>(dragTile_)]->dirty = true;
-        }
-        if (dragTarget_ >= 0 && dragTarget_ < static_cast<int>(tiles_.size())) {
-            tiles_[static_cast<size_t>(dragTarget_)]->dirty = true;
-        }
-        pressTile_ = -1;
-        dragTile_ = -1;
-        dragTarget_ = -1;
-        dragging_ = false;
-        repaintOverlays();
+        return;
     }
     setCursor(Qt::ArrowCursor);
     if (!idA.empty() && !idB.empty()) {
